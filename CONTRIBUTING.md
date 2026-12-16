@@ -4,11 +4,11 @@ Contributions should improve the framework, the example catalog, or the supporti
 
 ## Community Rules
 
-These rules apply on GitHub and in the [Cougr Telegram channel](https://t.me/cougrengine). They keep the project professional and make it clear how everything works.
+These rules apply on GitHub and in the [Cougr Telegram group](https://t.me/cougrengine). They keep the project professional and make it clear how everything works.
 
 - **Be respectful at all times.** See the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **No calls.** Do not call maintainers or other contributors through Telegram, WhatsApp, or a phone number. Calls will very likely get you blocked.
-- **Private messages do not raise your chances.** Messaging a maintainer privately does not get you assigned sooner. Ask questions in the issue thread, where everyone benefits from the answer.
+- **Private messages do not raise your chances.** Messaging a maintainer privately does not get you assigned sooner. Ask questions in the Telegram group or in the issue thread, where everyone benefits from the answer.
 - **Apply through Drips.** Drips Wave issues are applied for on the [Drips](https://drips.network) website. A comment, a Telegram message, or a DM is not an application.
 - **Work only on issues assigned to you.** A pull request that closes an issue assigned to someone else is closed automatically.
 - **Verify before you open a pull request.** Make sure the pull request does what the issue asks and that every workflow passes. Run `make check` locally first.
@@ -17,9 +17,9 @@ These rules apply on GitHub and in the [Cougr Telegram channel](https://t.me/cou
 - **Rewards belong to Drips.** Drips is the system of record for Wave points and rewards, not Cougr. Cougr reviews and merges contributions, but does not control if or when points or rewards are reflected on Drips. If something is wrong, open a ticket with Drips. Every pull request is reviewed and merged on its technical merits, independent of its Drips status.
 - **No spam.** Do not promote other projects, tokens, jobs, or links without permission from a maintainer.
 - **Stay safe.** Maintainers never message you first to ask for money, a wallet, a seed phrase, or a private key, or to make you run a file or a script. Anyone who does is a scammer: report them.
-- **Invite your friends.** Everyone is welcome to join the Telegram channel and to contribute.
+- **Invite your friends.** Everyone is welcome in the Telegram group and as a contributor.
 
-Breaking these rules can get you unassigned from issues and blocked from the project.
+Breaking these rules can get you removed from the Telegram group and unassigned from issues.
 
 ## Scope
 
