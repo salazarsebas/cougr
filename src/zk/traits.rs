@@ -6,6 +6,16 @@ use super::error::ZKError;
 use super::groth16::verify_groth16;
 use super::types::{Groth16Proof, Scalar, VerificationKey};
 
+/// BN254 scalar field modulus r, big-endian.
+///
+/// A canonical BN254 Fr encoding is a big-endian value strictly below r.
+/// Anything at or above r is a second encoding of a smaller field element,
+/// because the host reduces scalars modulo r when it decodes them.
+pub(crate) const FR_MODULUS_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
+
 /// Generic trait for game circuits that verify ZK proofs on-chain.
 ///
 /// Implementors provide a verification key. The default `verify_with_inputs`
@@ -63,11 +73,6 @@ pub fn field_i32_to_scalar(env: &Env, val: i32) -> Scalar {
     if val >= 0 {
         return field_u32_to_scalar(env, val as u32);
     }
-    const FR_MODULUS_BE: [u8; 32] = [
-        0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58,
-        0x5d, 0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00,
-        0x00, 0x01,
-    ];
     let modulus =
         soroban_sdk::U256::from_be_bytes(env, &soroban_sdk::Bytes::from_array(env, &FR_MODULUS_BE));
     let abs = soroban_sdk::U256::from_u32(env, (-val) as u32);

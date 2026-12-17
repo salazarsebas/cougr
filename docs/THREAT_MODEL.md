@@ -107,6 +107,7 @@ Current posture:
 
 - commitments, commit-reveal, hidden-state codecs, and Merkle utilities are the stable privacy subset
 - advanced ZK verification remains Experimental
+- Groth16 public inputs must be canonical BN254 scalars (big-endian value below the scalar field modulus r). The host reduces scalars modulo r when decoding them, so a non-canonical input such as x + r would otherwise verify as x; `verify_groth16` rejects it with `InvalidScalar` before any pairing is computed, which keeps one proof from being accepted twice under two byte encodings of the same public input
 
 ## Required Review Areas Before Production Use
 

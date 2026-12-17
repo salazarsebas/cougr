@@ -82,6 +82,47 @@ fn sealed_bid_pipeline_proof_verifies_on_chain() {
     assert_eq!(result, Ok(true));
 }
 
+/// BN254 scalar field modulus r, big-endian.
+const FR_MODULUS_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
+
+fn add_modulus(bytes: [u8; 32]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let mut carry = 0u16;
+    for i in (0..32).rev() {
+        let sum = bytes[i] as u16 + FR_MODULUS_BE[i] as u16 + carry;
+        out[i] = sum as u8;
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0, "fixture input plus r must fit in 32 bytes");
+    out
+}
+
+#[test]
+fn sealed_bid_rejects_public_input_plus_modulus() {
+    let env = Env::default();
+    let spec = sealed_bid(&env, 1000).unwrap();
+    let proof = test_fixtures::pipeline_proof(&env, CircuitId::SealedBid);
+    let public = test_fixtures::pipeline_public_inputs(&env, CircuitId::SealedBid);
+
+    // The canonical fixture inputs verify against the real proof.
+    assert_eq!(spec.verify(&env, &proof, &public), Ok(true));
+
+    // Adding r to the first public input gives a second byte encoding of
+    // the same field element. It must be rejected as non-canonical
+    // instead of verifying under a different key.
+    let mut shifted = public.clone();
+    shifted[0] = cougr_core::zk::Scalar {
+        bytes: BytesN::from_array(&env, &add_modulus(public[0].bytes.to_array())),
+    };
+    assert_eq!(
+        spec.verify(&env, &proof, &shifted),
+        Err(ZKError::InvalidScalar)
+    );
+}
+
 #[test]
 fn fair_dice_rejects_out_of_range_roll_before_verification() {
     let env = Env::default();
