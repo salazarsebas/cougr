@@ -19,7 +19,8 @@ pub struct Guardian {
 pub struct RecoveryRequest {
     /// The proposed new owner address.
     pub new_owner: Address,
-    /// Addresses of guardians that have approved so far.
+    /// Addresses of guardians that have approved so far. Only approvers that
+    /// are still guardians when recovery executes count toward the threshold.
     pub approvals: Vec<Address>,
     /// Ledger timestamp when recovery was initiated.
     pub initiated_at: u64,
@@ -251,7 +252,8 @@ impl RecoveryProvider for RecoverableAccount {
         // Check threshold
         let config =
             RecoveryStorage::load_config(env, &self.address).ok_or(AccountError::StorageError)?;
-        if request.approvals.len() < config.threshold {
+        let guardians = RecoveryStorage::load_guardians(env, &self.address);
+        if count_current_guardian_approvals(&request.approvals, &guardians) < config.threshold {
             return Err(AccountError::ThresholdNotMet);
         }
 
@@ -278,6 +280,29 @@ impl RecoveryProvider for RecoverableAccount {
             max_guardians: 0,
         })
     }
+}
+
+/// Counts the approvals whose approver is still a guardian.
+///
+/// `remove_guardian` leaves the active request untouched, so an approval from
+/// a guardian removed afterwards (for example, a compromised one) must stop
+/// counting toward the threshold. `approve_recovery` never records the same
+/// approver twice, so each approver is counted at most once.
+fn count_current_guardian_approvals(approvals: &Vec<Address>, guardians: &Vec<Guardian>) -> u32 {
+    let mut count = 0;
+    for i in 0..approvals.len() {
+        if let Some(approver) = approvals.get(i) {
+            for j in 0..guardians.len() {
+                if let Some(g) = guardians.get(j) {
+                    if g.address == approver {
+                        count += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    count
 }
 
 #[cfg(test)]

@@ -41,6 +41,9 @@
 - **`cougr_core::accounts::RecoverableAccount`** - remove completed requests under
   the original account address and prevent guardian removal from reducing the
   guardian count below the configured recovery threshold
+- **`cougr_core::accounts::RecoverableAccount::execute_recovery`** - count only
+  approvals from addresses that are still guardians, so an approval from a guardian
+  removed after approving no longer satisfies the recovery threshold
 - **`zk::merkle::proof::verify_inclusion`** - a proof's `leaf_index` was never checked
   against the position its `path_bits` actually walk, so a proof for one leaf could be
   relabelled to claim another leaf's position and still verify. `verify_inclusion` now

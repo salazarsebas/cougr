@@ -97,6 +97,12 @@ Current base policies:
 
 This is how device and recovery support now live under the same policy model instead of ad hoc checks.
 
+## Recovery Approvals
+
+A guardian's approval counts toward the recovery threshold only while that address is still a guardian. `RecoverableAccount::execute_recovery` checks every recorded approval against the guardian list at execution time, so removing a guardian during the timelock, for example a compromised one, also withdraws their approval.
+
+The approval itself stays on the `RecoveryRequest`. If the same address is added back as a guardian before execution, its earlier approval counts again.
+
 ## Auth Results
 
 `AuthResult` returns structured information instead of only `Result<(), AccountError>`.
