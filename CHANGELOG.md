@@ -35,6 +35,11 @@
 
 ### Fixed
 
+- **Hidden-info CLI template** - authenticate the dealer and player, freeze the
+  deck root at initialization, and accept only one verified deal per seat.
+  `init_table` now takes the dealer and root and returns `Result<TableConfig, TableError>`;
+  `verify_deal` uses the stored root instead of taking one from the caller.
+
 - **DelayedExecutionPolicy::cancel** - refuses to cancel executed operations, returning StandardsError::OperationAlreadyExecuted (code 78) without modifying storage or emitting cancellation events
 - **`cougr_core::accounts::AccountKernel::authorize_session`** - evaluate `IntentExpiryPolicy` on session authorizations so expired session intents are rejected with `AccountError::IntentExpired` before session budget is consumed
 - **`cougr_core::accounts::ContractAccount::create_session`** - reject session key id collisions with `AccountError::SessionKeyIdCollision` to prevent replacing existing sessions and resetting operation counts

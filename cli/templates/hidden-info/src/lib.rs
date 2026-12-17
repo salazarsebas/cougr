@@ -18,7 +18,10 @@ pub mod systems;
 #[cfg(test)]
 mod test;
 
-use components::{seat_entity, seat_key, table_key, DealsVerified, TableConfig};
+use components::{
+    dealer_key, deck_root_key, hand_key, seat_entity, seat_key, table_key, DealsVerified,
+    TableConfig,
+};
 use systems::{validate_config, verify_deal, TableError};
 
 use cougr_core::game::SorobanGame;
@@ -35,26 +38,33 @@ impl_soroban_game!({{ContractName}}, "world");
 
 #[contractimpl]
 impl {{ContractName}} {
-    /// Open a table with a fixed deck and hand size.
+    /// Open a table once, with an authenticated dealer and fixed deck commitment.
     ///
     /// The configuration is frozen here: every later proof is checked against
-    /// the circuit layout these two numbers select. Panics if the table shape
-    /// is outside what the circuit supports.
-    pub fn init_table(env: Env, deck_size: u32, hand_size: u32) -> TableConfig {
+    /// the circuit layout these two numbers select. A new round needs a new
+    /// table: the circuit has no round input to distinguish repeated deals.
+    pub fn init_table(
+        env: Env,
+        dealer: Address,
+        deck_root: BytesN<32>,
+        deck_size: u32,
+        hand_size: u32,
+    ) -> Result<TableConfig, TableError> {
+        dealer.require_auth();
+        if env.storage().instance().has(&table_key()) {
+            return Err(TableError::AlreadyInitialised);
+        }
         let config = TableConfig {
             deck_size,
             hand_size,
         };
 
-        match validate_config(&config) {
-            Ok(()) => {}
-            Err(TableError::DeckSizeOutOfRange) => panic!("deck size out of range"),
-            Err(TableError::HandSizeOutOfRange) => panic!("hand size out of range"),
-            Err(TableError::UnsupportedLayout) => panic!("unsupported circuit layout"),
-        }
+        validate_config(&config)?;
 
+        env.storage().instance().set(&dealer_key(), &dealer);
+        env.storage().instance().set(&deck_root_key(), &deck_root);
         env.storage().instance().set(&table_key(), &config);
-        config
+        Ok(config)
     }
 
     /// Take a seat at the table, returning the zero-based seat number.
@@ -93,27 +103,36 @@ impl {{ContractName}} {
 
     /// Verify that `player`'s hand was dealt from the committed deck.
     ///
-    /// Returns `false` for a proof that does not check out - only a missing
-    /// table or an unseated player is treated as a caller error.
+    /// Returns `false` for an invalid proof or an already verified seat.
     pub fn verify_deal(
         env: Env,
         player: Address,
-        deck_root: BytesN<32>,
         hand_commitment: BytesN<32>,
         proof: Groth16Proof,
     ) -> bool {
+        player.require_auth();
         let config = Self::require_table(&env);
         let seat = Self::seat_of(env.clone(), player)
             .unwrap_or_else(|| panic!("player has not joined the table"));
 
+        // Proof bytes can be re-randomized, and a different hand is still a
+        // second deal. Guard the seat, not the proof or commitment's value.
+        if env.storage().instance().has(&hand_key(seat)) {
+            return false;
+        }
+        let deck_root = env.storage().instance().get(&deck_root_key()).unwrap();
+
         let verified = verify_deal(&env, &config, seat, &deck_root, &hand_commitment, &proof);
         if verified {
+            env.storage()
+                .instance()
+                .set(&hand_key(seat), &hand_commitment);
             Self::record_deal(&env, seat);
         }
         verified
     }
 
-    /// How many deals `player` has proven so far.
+    /// Whether `player` has proven their one deal: 0 or 1.
     pub fn deals_verified(env: Env, player: Address) -> u32 {
         let Some(seat) = Self::seat_of(env.clone(), player) else {
             return 0;
@@ -137,18 +156,7 @@ impl {{ContractName}} {
     fn record_deal(env: &Env, seat: u32) {
         let mut world = {{ContractName}}::load_world(env);
         let entity = seat_entity(seat);
-        let count = world
-            .get_typed::<DealsVerified>(env, entity)
-            .map(|deals| deals.count)
-            .unwrap_or(0);
-
-        world.set_typed(
-            env,
-            entity,
-            &DealsVerified {
-                count: count.saturating_add(1),
-            },
-        );
+        world.set_typed(env, entity, &DealsVerified { count: 1 });
         {{ContractName}}::save_world(env, &world);
     }
 }
