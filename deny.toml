@@ -29,6 +29,10 @@ ignore = [
     # `elliptic-curve` 0.13, which requires `crypto-bigint = "0.5"`; the whole
     # chain is transitive through soroban-env-host's k256/p256 signers.
     { id = "RUSTSEC-2026-0387", reason = "`crypto-bigint` 0.5.5 timing variability, pulled in transitively by soroban-env-host via elliptic-curve 0.13 (which requires ^0.5)" },
+    # Transitive through ed25519-dalek 2.2.0 -> soroban-sdk 29.0.1.
+    # The affected AVX-512 backend requires Nightly Rust and compatible CPU features.
+    # Project CI uses stable Rust; remove when the dependency tree is upgraded.
+    { id = "RUSTSEC-2026-0620", reason = "transitive through soroban-sdk 29.0.1; affected AVX-512 backend requires Nightly Rust and compatible CPU features; project CI uses stable Rust" },
 ]
 
 [licenses]
