@@ -10,6 +10,7 @@
 //! example gallery generator consumes via `--output`, CI uploads the
 //! resulting `verified.json` as a build artifact.
 
+use crate::auth_check;
 use crate::check::{
     check_cargo_metadata, check_cargo_toml_description, check_example_gitignore,
     check_readme_contract_ids, indent_lines, run_git_ls_files,
@@ -298,6 +299,25 @@ fn check_root_hygiene(repo_root: &Path) -> Vec<Criterion> {
 
 fn check_hygiene(dir: &Path, name: &str, criteria: &mut Vec<Criterion>) {
     let mut failures: Vec<String> = Vec::new();
+
+    // Contract entrypoints must authenticate addresses whose state they write.
+    let auth_findings = auth_check::scan(dir);
+    criteria.push(Criterion::new(
+        "contract_entrypoint_auth",
+        "Contract entrypoints: authenticate addresses before state writes",
+        auth_findings.is_empty(),
+        if auth_findings.is_empty() {
+            None
+        } else {
+            Some(
+                auth_findings
+                    .iter()
+                    .map(|f| f.display())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
+        },
+    ));
 
     // No hardcoded contract IDs in README
     check_readme_contract_ids(dir, name, &mut failures);

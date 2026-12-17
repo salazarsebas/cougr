@@ -5,6 +5,7 @@
 //! operation with no external script dependencies (shells out only for
 //! `git ls-files` and `cargo metadata`, which are required regardless).
 
+use crate::auth_check;
 use crate::context::{example_dir, CheckContext};
 use anyhow::{Context, Result};
 use regex::Regex;
@@ -28,6 +29,7 @@ pub fn run(ctx: &CheckContext) -> Result<()> {
     println!();
 
     let mut failures: Vec<String> = Vec::new();
+    let mut auth_warnings: Vec<String> = Vec::new();
 
     // Root-level checks always run - tracked artifacts and root .gitignore
     // issues would fail CI regardless of which example is being checked.
@@ -54,8 +56,22 @@ pub fn run(ctx: &CheckContext) -> Result<()> {
         // Check 7 - Cargo.toml has description
         check_cargo_toml_description(&dir, &ex.name, &mut failures);
 
+        // Check 9 - unauthenticated state-writing contract entrypoints (warning only)
+        for finding in auth_check::scan(&dir) {
+            auth_warnings.push(format!("examples/{}: {}", ex.name, finding.display()));
+        }
+
         // Check 8 - cargo metadata --no-deps
         check_cargo_metadata(&dir, &ex.name, &mut failures);
+    }
+
+    // Report security findings as warnings in the initial rollout.
+    if !auth_warnings.is_empty() {
+        eprintln!("=== AUTHENTICATION WARNINGS (not yet failing) ===");
+        for warning in &auth_warnings {
+            eprintln!("  WARN: {warning}");
+        }
+        eprintln!();
     }
 
     // Report
