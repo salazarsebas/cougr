@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, Bytes, BytesN, Env, Symbol, Val};
+use soroban_sdk::{contracttype, xdr::ToXdr, Address, Bytes, BytesN, Env, Symbol};
 
 use super::types::GameAction;
 
@@ -113,6 +113,7 @@ impl IntentProof {
     }
 }
 
+/// Intent constructors and hash recomputation use the current contract as the target.
 impl SignedIntent {
     pub fn direct(
         env: &Env,
@@ -122,7 +123,15 @@ impl SignedIntent {
         expires_at: u64,
     ) -> Self {
         let signer = SignerRef::direct(env);
-        let action_hash = hash_intent(env, &signer, &action, nonce, expires_at);
+        let action_hash = hash_intent(
+            env,
+            &account,
+            &env.current_contract_address(),
+            &signer,
+            &action,
+            nonce,
+            expires_at,
+        );
         Self {
             account,
             signer,
@@ -143,7 +152,15 @@ impl SignedIntent {
         expires_at: u64,
     ) -> Self {
         let signer = SignerRef::session(env, key_id);
-        let action_hash = hash_intent(env, &signer, &action, nonce, expires_at);
+        let action_hash = hash_intent(
+            env,
+            &account,
+            &env.current_contract_address(),
+            &signer,
+            &action,
+            nonce,
+            expires_at,
+        );
         Self {
             account,
             signer,
@@ -165,7 +182,15 @@ impl SignedIntent {
         signature: BytesN<64>,
     ) -> Self {
         let signer = SignerRef::passkey(env, label);
-        let action_hash = hash_intent(env, &signer, &action, nonce, expires_at);
+        let action_hash = hash_intent(
+            env,
+            &account,
+            &env.current_contract_address(),
+            &signer,
+            &action,
+            nonce,
+            expires_at,
+        );
         Self {
             account,
             signer,
@@ -178,35 +203,39 @@ impl SignedIntent {
     }
 
     pub fn recompute_hash(&self, env: &Env) -> BytesN<32> {
-        hash_intent(env, &self.signer, &self.action, self.nonce, self.expires_at)
+        hash_intent(
+            env,
+            &self.account,
+            &env.current_contract_address(),
+            &self.signer,
+            &self.action,
+            self.nonce,
+            self.expires_at,
+        )
     }
 }
 
 pub fn hash_intent(
     env: &Env,
+    account: &Address,
+    contract: &Address,
     signer: &SignerRef,
     action: &GameAction,
     nonce: u64,
     expires_at: u64,
 ) -> BytesN<32> {
-    let mut bytes = Bytes::new(env);
+    let mut bytes = Bytes::from_slice(env, b"cougr.intent.v1");
+    bytes.append(&account.to_xdr(env));
+    bytes.append(&contract.to_xdr(env));
     bytes.append(&Bytes::from_slice(env, &nonce.to_be_bytes()));
     bytes.append(&Bytes::from_slice(env, &expires_at.to_be_bytes()));
     bytes.append(&Bytes::from_slice(
         env,
         &(signer.kind.clone() as u32).to_be_bytes(),
     ));
-    bytes.append(&Bytes::from_slice(env, &signer.session_key_id.to_array()));
-    let label_bits: Val = signer.label.to_val();
-    bytes.append(&Bytes::from_slice(
-        env,
-        &label_bits.get_payload().to_be_bytes(),
-    ));
-    let action_bits: Val = action.system_name.to_val();
-    bytes.append(&Bytes::from_slice(
-        env,
-        &action_bits.get_payload().to_be_bytes(),
-    ));
+    bytes.append(&signer.session_key_id.to_bytes());
+    bytes.append(&(&signer.label).to_xdr(env));
+    bytes.append(&(&action.system_name).to_xdr(env));
     bytes.append(&action.data);
-    BytesN::from_array(env, &env.crypto().sha256(&bytes).to_array())
+    env.crypto().sha256(&bytes).to_bytes()
 }

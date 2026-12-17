@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
+  the account and target contract and encodes symbols by content. Recompute and
+  re-sign outstanding intents using the new [byte layout](docs/ACCOUNT_KERNEL.md#signed-intent-schema).
 - Upgrade the workspace and path-dependent examples to Soroban SDK 29.0.1 and Rust 1.91.0.
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
