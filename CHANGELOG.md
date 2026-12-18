@@ -63,6 +63,23 @@
 
 ### Fixed
 
+- **`zk::merkle::SparseMerkleTree`** - leaves only committed to the value and the
+  slot came from the key's first two bytes, so two keys sharing those bytes
+  silently overwrote each other and a proof for one verified for the other. A leaf
+  is now `SHA256(0x00 || key || value)`, `insert` returns the new
+  `ZKError::KeyCollision` (code 30) when the slot holds a different key, `get`
+  returns the stored value (it used to return the leaf hash) only for the exact
+  key, and the new `SparseMerkleTree::verify_entry` checks a proof against a
+  specific key and value. **Roots change for every non-empty tree**, so
+  recompute any stored root. `PoseidonSparseMerkleTree` gets the same collision
+  check and binds the key with `H(H(key_hi, key_lo), value)`, which also changes
+  its roots
+- **`examples/treasure_hunt`** - the fog-of-war key held the cell index
+  big-endian, so every cell landed in sparse-tree slot 0 and the fog root only
+  told "nothing explored" from "something explored". Keys are now little-endian,
+  one slot per cell, which also avoids `KeyCollision` once the example moves to a
+  `cougr-core` release with the fix above
+
 - **Hidden-info CLI template** - authenticate the dealer and player, freeze the
   deck root at initialization, and accept only one verified deal per seat.
   `init_table` now takes the dealer and root and returns `Result<TableConfig, TableError>`;
