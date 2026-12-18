@@ -39,6 +39,7 @@ same code the framework's own reference projects run.
 | `turn-based` | `examples/tic_tac_toe` | Two players alternating on a board, with rich `Address`/`Vec` components |
 | `hidden-info` | `examples/hidden_hand` | Hidden hands verified with Groth16 proofs via `circuits::hidden_cards` |
 | `session-auth` | `examples/session_arena` | Approve a session once, play without wallet prompts, fall back to owner auth on expiry |
+| `checkpoint` | `examples/tic_tac_toe` (structure only) | Off-chain play with on-chain checkpoints, a dispute window measured in ledgers, and `ActionResult` rejections. Matches `clients/checkpoint-web` and `clients/godot`. No example implements checkpoints, so this template has none of its own. A template default, not a fraud proof |
 
 Templates are embedded in the binary at compile time, so `cougr new` works
 offline.
@@ -84,7 +85,7 @@ embedded in the CLI binary for offline use.
 
 ```bash
 cargo test -p cougr-cli                 # unit and CLI tests
-cargo test -p cougr-cli -- --ignored    # generate all 4 templates and cargo test each
+cargo test -p cougr-cli -- --ignored    # generate all 5 templates and cargo test each
 ```
 
 Template sources live in [`templates/`](templates/). Files there use two naming

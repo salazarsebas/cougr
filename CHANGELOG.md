@@ -58,6 +58,11 @@
 - **Four embedded templates**, each derived from a canonical example and compiled into
   the binary so `cougr new` works offline: `starter` (`spawn_and_move`), `turn-based`
   (`tic_tac_toe`), `hidden-info` (`hidden_hand`), `session-auth` (`session_arena`)
+- **`checkpoint` template** - `cougr new --template checkpoint` generates the contract the
+  `clients/checkpoint-web` and `clients/godot` clients already target: `start_match`,
+  `commit_checkpoint`, `dispute_checkpoint`, `finalize_match` and `get_state`, with a dispute
+  window (`DISPUTE_WINDOW_LEDGERS`, default 1000) measured in ledger sequence numbers and
+  rejections returned as `ActionResult { success: false, .. }` codes rather than panics
 - **CLI CI workflow** - validates `cougr-cli` once, caches the root workspace target,
   and compiles generated projects when template sources change
 

@@ -3,7 +3,7 @@
 //! Exposes the project, export, check, and environment commands:
 //!
 //! - [`cougr new`] - scaffold a Soroban game contract wired to `cougr-core` from
-//!   one of four embedded templates.
+//!   one of five embedded templates.
 //! - [`cougr add`] - add an embedded capability to an existing Cougr project.
 //! - [`cougr check`] - run repository hygiene checks against `examples/`, or
 //!   with `--verified`, the full canonical-quality checklist for the

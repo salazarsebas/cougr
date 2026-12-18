@@ -1,7 +1,7 @@
 //! End-to-end tests that drive the compiled `cougr` binary.
 //!
 //! The fast tests assert on the generated tree and the CLI's exit codes. The
-//! `#[ignore]`d `generated_projects_pass_cargo_test` compiles all four templates
+//! `#[ignore]`d `generated_projects_pass_cargo_test` compiles all five templates
 //! against the published `cougr-core` - it is the real definition-of-done check,
 //! run in CI and locally with:
 //!
@@ -12,7 +12,13 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const TEMPLATES: [&str; 4] = ["starter", "turn-based", "hidden-info", "session-auth"];
+const TEMPLATES: [&str; 5] = [
+    "starter",
+    "turn-based",
+    "hidden-info",
+    "session-auth",
+    "checkpoint",
+];
 
 fn cougr(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_cougr"))
@@ -278,7 +284,7 @@ fn add_with_path_from_outside_the_project() {
 ///
 /// Ignored by default because it downloads and compiles the Soroban SDK.
 #[test]
-#[ignore = "compiles four Soroban projects; run with --ignored"]
+#[ignore = "compiles five Soroban projects; run with --ignored"]
 fn generated_projects_pass_cargo_test() {
     for template in TEMPLATES {
         let dir = tempfile::tempdir().unwrap();

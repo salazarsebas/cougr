@@ -62,6 +62,7 @@ Pick the template from the classification in Step 1:
 | Turn-based, multiple rounds or phases | `turn-based` |
 | Hidden information, commit-reveal | `hidden-info` |
 | Session keys or account abstraction | `session-auth` |
+| Real-time game: off-chain play, on-chain checkpoints and a dispute window | `checkpoint` |
 
 If no template fits closely, scaffold with `starter` and restructure from there rather than building a project by hand.
 

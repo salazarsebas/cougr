@@ -1,8 +1,9 @@
 //! The embedded template layer.
 //!
-//! The four templates are derived from the canonical examples named in
-//! `examples/EXAMPLE_STANDARD.md` and are compiled into the binary with
-//! `rust-embed`, so `cougr new` works with no network access and no checkout of
+//! The five templates are derived from the canonical examples named in
+//! `examples/EXAMPLE_STANDARD.md` (the `checkpoint` template has no example of
+//! its own; see [`Template::source_example`]) and are compiled into the binary
+//! with `rust-embed`, so `cougr new` works with no network access and no checkout of
 //! this repository.
 //!
 //! Template files carry two spelling conventions that [`output_path`] undoes on
@@ -84,6 +85,9 @@ pub enum Template {
     HiddenInfo,
     /// Approve a session once, then play without wallet prompts (from `session_arena`).
     SessionAuth,
+    /// Off-chain play with on-chain checkpoints and a dispute window (structure
+    /// from `tic_tac_toe`).
+    Checkpoint,
 }
 
 impl Template {
@@ -94,16 +98,24 @@ impl Template {
             Template::TurnBased => "turn-based",
             Template::HiddenInfo => "hidden-info",
             Template::SessionAuth => "session-auth",
+            Template::Checkpoint => "checkpoint",
         }
     }
 
     /// The canonical example this template was derived from.
+    ///
+    /// No example in `examples/` implements checkpoint commits, disputes or a
+    /// finalisation window, so `checkpoint` names the example whose structure
+    /// it reuses: `tic_tac_toe`'s world load/save, rich-plus-plain components,
+    /// and `success`/state/message result shape. The ledger-sequence window is
+    /// the one idea borrowed from `rock_paper_scissors`.
     pub fn source_example(self) -> &'static str {
         match self {
             Template::Starter => "spawn_and_move",
             Template::TurnBased => "tic_tac_toe",
             Template::HiddenInfo => "hidden_hand",
             Template::SessionAuth => "session_arena",
+            Template::Checkpoint => "tic_tac_toe",
         }
     }
 
@@ -114,6 +126,9 @@ impl Template {
             Template::TurnBased => "a two-player turn-based board game on Soroban",
             Template::HiddenInfo => "a hidden-information game with ZK-verified deals on Soroban",
             Template::SessionAuth => "a session-key game loop with no per-move wallet prompts",
+            Template::Checkpoint => {
+                "off-chain play with on-chain checkpoints and a dispute window on Soroban"
+            }
         }
     }
 
@@ -202,11 +217,12 @@ fn output_path(relative: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [Template; 4] = [
+    const ALL: [Template; 5] = [
         Template::Starter,
         Template::TurnBased,
         Template::HiddenInfo,
         Template::SessionAuth,
+        Template::Checkpoint,
     ];
 
     /// Truncate a semver string to its `major.minor` prefix.
@@ -336,7 +352,13 @@ mod tests {
     fn template_ids_are_stable() {
         assert_eq!(
             ALL.map(Template::id),
-            ["starter", "turn-based", "hidden-info", "session-auth"]
+            [
+                "starter",
+                "turn-based",
+                "hidden-info",
+                "session-auth",
+                "checkpoint"
+            ]
         );
     }
 }

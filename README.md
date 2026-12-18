@@ -59,8 +59,9 @@ cargo test
 
 `cougr new` generates a contract crate following the canonical
 `lib.rs` / `components.rs` / `systems.rs` layout with a passing `GameHarness`
-test suite. Four templates are available - `starter`, `turn-based`,
-`hidden-info`, and `session-auth` - each derived from a canonical example. See
+test suite. Five templates are available - `starter`, `turn-based`,
+`hidden-info`, `session-auth`, and `checkpoint` - each derived from an example's
+structure. See
 [`cli/README.md`](cli/README.md).
 
 ## Quick start - your first on-chain game in 30 lines
