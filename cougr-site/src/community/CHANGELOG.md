@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **Breaking for `zk::experimental` BLS12-381 users.**
+  `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
+  of raw G2 public keys, so same-message aggregation can no longer be forged
+  with a rogue key through the default API. Verify each signer's proof of
+  possession with `PopVerifiedKey::verify`. The previous behaviour is kept as
+  `bls12_381_verify_aggregated_same_msg_unchecked`, for keys whose proofs were
+  already checked.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
@@ -13,6 +20,11 @@
   `1..=max_guardians` before persisting account configuration.
 
 ### Added
+
+- **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
+  `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
+  verifying a proof), `bls12_381_hash_message`, and the distinct
+  `BLS12_381_SIG_DST` and `BLS12_381_POP_DST` domain separation tags.
 
 - **Fallible systems in `cougr_core`** - new public API so a system can
   return a typed error instead of panicking: `SystemError`,

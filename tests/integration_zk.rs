@@ -442,3 +442,23 @@ fn test_bls12_381_verify_aggregated_same_msg_empty_pubkeys_fails() {
     let result = bls12_381_verify_aggregated_same_msg(&env, &sig, &g2, &msg, &[]);
     assert_eq!(result, Err(ZKError::InvalidInput));
 }
+
+#[test]
+fn test_bls12_381_verify_aggregated_same_msg_unchecked_empty_pubkeys_fails() {
+    use cougr_core::zk::experimental::bls12_381_verify_aggregated_same_msg_unchecked;
+    use cougr_core::zk::{Bls12381G1Point, Bls12381G2Point, ZKError};
+
+    let env = Env::default();
+    let sig = Bls12381G1Point {
+        bytes: BytesN::from_array(&env, &[0u8; 96]),
+    };
+    let g2 = Bls12381G2Point {
+        bytes: BytesN::from_array(&env, &[0u8; 192]),
+    };
+    let msg = Bls12381G1Point {
+        bytes: BytesN::from_array(&env, &[0u8; 96]),
+    };
+
+    let result = bls12_381_verify_aggregated_same_msg_unchecked(&env, &sig, &g2, &msg, &[]);
+    assert_eq!(result, Err(ZKError::InvalidInput));
+}

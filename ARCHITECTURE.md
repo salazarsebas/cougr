@@ -69,7 +69,7 @@ Rich components are stored in Soroban instance storage (not the ECS `Map`) but s
 All ZK operations use Stellar Protocol 25 (X-Ray) host functions - the heavy crypto runs on the host, not in WASM.
 
 - **Groth16** (`groth16.rs`) - proof verification via BN254 pairing
-- **BLS12-381** (`bls12_381.rs`) - G1 add/mul/MSM, pairing checks
+- **BLS12-381** (`bls12_381.rs`) - G1 add/mul/MSM, pairing checks, proof-of-possession checks, and same-message aggregate verification that only accepts PoP-verified keys
 - **Poseidon2** (`crypto.rs`) - ZK-friendly hashing, behind `hazmat-crypto` feature
 - **Merkle trees** (`merkle/`) - SHA256 and Poseidon variants, sparse trees, on-chain proofs
 - **Pedersen** (`commitment.rs`) - commitment scheme for hidden state
