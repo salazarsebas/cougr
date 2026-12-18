@@ -26,6 +26,9 @@ serde_json = "1"
 # `debug-embed` keeps the templates compiled into the binary in debug builds
 # too, so `cougr new` behaves identically for contributors and end users.
 rust-embed = { version = "8.12", features = ["debug-embed"] }
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
 
 [dev-dependencies]
 tempfile = "3"

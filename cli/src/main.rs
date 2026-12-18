@@ -11,6 +11,7 @@
 //! - [`cougr doctor`] - validate the local development environment (Rust
 //!   toolchain, `wasm32v1-none` target, Stellar CLI).
 
+mod auth_check;
 mod check;
 mod commands;
 mod context;
@@ -46,6 +47,11 @@ enum Command {
     ///
     /// Auto-detects whether run from repo root (checks all examples)
     /// or an individual example directory (checks one example).
+    ///
+    /// Reports warning-only findings for public contract entrypoints that
+    /// write state without authenticating the relevant Address. Intentional
+    /// permissionless writes can use a reasoned allow comment:
+    /// cougr:allow-unauthenticated-state-write -- reason.
     ///
     /// With --verified, runs the full canonical-quality checklist from
     /// EXAMPLE_STANDARD.md and produces pass/fail data suitable for the

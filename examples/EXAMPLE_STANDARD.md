@@ -313,6 +313,12 @@ Copy this checklist into a follow-up cleanup issue for each example:
 - [ ] Cougr integration test present (if applicable)
 - [ ] Tests use `soroban-sdk` testutils and `Env::default()`
 
+### Contract authorization
+- [ ] Public contract entrypoints authenticate the Address whose state they write using `require_auth` or `require_auth_for_args`
+- [ ] Intentional permissionless state writes include a reasoned `// cougr:allow-unauthenticated-state-write -- reason` comment immediately above the entrypoint
+
+> The CLI authorization scan is a static heuristic, not a complete security analysis. It detects direct storage writes and simple calls to helpers that write storage in the same Rust file. It may miss multi-level helper chains, writes hidden behind abstractions or dynamic dispatch, and other indirect effects. Rust files that cannot be parsed are skipped. Review contract authorization manually; use a reasoned allow comment only for intentionally permissionless writes.
+
 ### Repository hygiene
 - [ ] `target/` excluded from version control
 - [ ] No committed `.wasm` artifacts

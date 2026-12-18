@@ -1,18 +1,18 @@
 name: PR Issue Link Check
 
-# pull_request_target runs with write access to the base repo and has access
-# to the PR metadata (including the body) even for first-time contributors.
-# We do NOT check out untrusted code here – the script lives in the base repo.
+# pull_request provides read-only access for fork PRs.
+# We check out scripts from the base branch and do not execute PR code.
+permissions:
+  contents: read
+
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
     branches: [main, develop]
 
 concurrency:
   # Key on the PR number so concurrent runs for the same PR cancel each other
-  # but runs for different PRs are independent.  github.ref is the base branch
-  # for pull_request_target, which would cause one PR to cancel the check on
-  # every other open PR targeting the same branch.
+  # while runs for different PRs remain independent.
   group: pr-issue-link-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
