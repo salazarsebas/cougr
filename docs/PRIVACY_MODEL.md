@@ -36,7 +36,7 @@ The following remain Experimental:
 - proof-submission execution helpers
 - prebuilt verification circuits
 - fog-of-war Merkle exploration orchestration
-- multiplayer ZK state-channel transition contracts
+- multiplayer ZK state-channel transition contracts, including a proof-backed close with a challenge window
 - recursive proof-composition descriptors
 - advanced hidden-state automation
 - hazmat Poseidon-based privacy helpers

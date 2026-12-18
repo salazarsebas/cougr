@@ -45,4 +45,14 @@ pub enum ZKError {
     InvalidProofComposition = 28,
     /// A Merkle proof's path does not lead to the leaf index it claims.
     LeafIndexMismatch = 29,
+    /// A channel close was finalized while its challenge window was still open.
+    ChallengeWindowOpen = 30,
+    /// The channel has no pending close to challenge or finalize.
+    NoPendingClose = 31,
+    /// A close is already pending; it can only be challenged or finalized.
+    CloseAlreadyPending = 32,
+    /// A transition claims to have been submitted after the supplied current time.
+    TransitionFromFuture = 33,
+    /// A close or challenge chain is longer than `MAX_CLOSE_CHAIN_LENGTH`.
+    ChainTooLong = 34,
 }

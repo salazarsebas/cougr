@@ -3,10 +3,12 @@
 //! These exports remain intentionally outside Cougr's stable privacy promise.
 
 pub use super::advanced::{
-    apply_fog_of_war_transition, apply_state_channel_transition, close_state_channel,
-    compose_statement_roots, open_state_channel, FogOfWarCircuit, FogOfWarSnapshot,
-    FogOfWarTransition, RecursiveProofCircuit, RecursiveProofLayout, StateChannelCircuit,
-    StateChannelTransition, ZkStateChannel,
+    apply_fog_of_war_transition, apply_state_channel_transition, challenge_state_channel_close,
+    challenge_state_channel_close_with, compose_statement_roots, finalize_state_channel_close,
+    open_state_channel, start_state_channel_close, start_state_channel_close_with, FogOfWarCircuit,
+    FogOfWarSnapshot, FogOfWarTransition, PendingClose, ProvenTransition, RecursiveProofCircuit,
+    RecursiveProofLayout, StateChannelCircuit, StateChannelTransition, ZkStateChannel,
+    MAX_CLOSE_CHAIN_LENGTH,
 };
 pub use super::batch::{hash_state_root, BatchProofContext};
 pub use super::bls12_381::{

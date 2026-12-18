@@ -11,6 +11,32 @@
   possession with `PopVerifiedKey::verify`. The previous behaviour is kept as
   `bls12_381_verify_aggregated_same_msg_unchecked`, for keys whose proofs were
   already checked.
+- **Breaking, experimental ZK state channels.** `zk::experimental::close_state_channel`
+  is removed: it closed a channel in one call on any state root with no proof and no
+  window for the other side to answer. Closing is now three pure steps that take the
+  current time as an argument: `start_state_channel_close` proposes a final state (the
+  current state, or the result of a chain of `ProvenTransition`s, each checked with
+  `apply_state_channel_transition` and a proof verification) and records a close
+  deadline of `now + window`; `challenge_state_channel_close` replaces the proposal with
+  a verified chain from the proposed root that reaches a higher round, without
+  extending the deadline; `finalize_state_channel_close` closes the channel once
+  `now > close_deadline`. Proofs go through a generic `ProofVerifier` (`*_with`
+  variants, Groth16 by default; new `StateChannelCircuit::verify_transition_with`).
+  Inside the close flow the close deadline governs, not the open-time
+  `dispute_deadline`, and every step needs `submitted_at <= now`. Chains are capped at
+  `MAX_CLOSE_CHAIN_LENGTH` (8, a conservative default that has not been measured
+  against the CPU budget). Migrate by replacing `close_state_channel` with the
+  start/finalize pair. Also breaking:
+  - `ZkStateChannel` gained `close_started`, `proposed_root`, `proposed_round` and
+    `close_deadline` (read them through `ZkStateChannel::pending_close()`), which
+    **changes its stored XDR layout**; a channel persisted by an earlier version will not
+    decode. Struct literals of `ZkStateChannel` need the new fields.
+  - `ZKError` gained `ChallengeWindowOpen` (30), `NoPendingClose` (31),
+    `CloseAlreadyPending` (32), `TransitionFromFuture` (33) and `ChainTooLong` (34);
+    exhaustive `match` statements over `ZKError` need new arms.
+  The flow proves state only: participant consent must be enforced by the transition
+  circuit, and the integrating contract must restrict who may start a close and pass the
+  ledger time as `now`. See the `zk::advanced` module docs.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](docs/ACCOUNT_KERNEL.md#signed-intent-schema).

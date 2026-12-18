@@ -12,8 +12,9 @@ use cougr_core::standards::{
     Pausable, RecoveryGuard, StandardsError,
 };
 use cougr_core::zk::experimental::{
-    bytes32_to_scalar, open_state_channel, u32_to_scalar, CustomCircuit, FogOfWarSnapshot,
-    GameCircuit, MovementCircuit, RecursiveProofLayout,
+    bytes32_to_scalar, finalize_state_channel_close, open_state_channel, start_state_channel_close,
+    u32_to_scalar, CustomCircuit, FogOfWarSnapshot, GameCircuit, MovementCircuit,
+    RecursiveProofLayout, StateChannelCircuit, VerificationKey, MAX_CLOSE_CHAIN_LENGTH,
 };
 use cougr_core::zk::stable::{encode_commit_reveal, CommitReveal, COMMIT_REVEAL_TYPE};
 use cougr_core::{
@@ -248,13 +249,29 @@ fn experimental_zk_namespace_exposes_proof_helpers_explicitly() {
         origin_y: 0,
         visibility_radius: 3,
     };
-    let _channel = open_state_channel(
+    let channel = open_state_channel(
         BytesN::from_array(&env, &[4u8; 32]),
         BytesN::from_array(&env, &[5u8; 32]),
         BytesN::from_array(&env, &[6u8; 32]),
         10,
     )
     .unwrap();
+    // Closing is two steps now (`close_state_channel` is gone): start a close on
+    // the current state, then finalize after its window. An empty chain needs no
+    // proof, so no real circuit is involved.
+    let circuit = StateChannelCircuit::new(VerificationKey::from_raw_bytes(
+        &env,
+        &[0u8; 64],
+        &[0u8; 128],
+        &[0u8; 128],
+        &[0u8; 128],
+        &[[0u8; 64]; 7],
+    ));
+    let closing = start_state_channel_close(&env, &circuit, &channel, &[], 1, 5).unwrap();
+    assert_eq!(closing.pending_close().unwrap().close_deadline, 6);
+    assert!(finalize_state_channel_close(&closing, 6).is_err());
+    assert!(finalize_state_channel_close(&closing, 7).unwrap().closed);
+    assert_eq!(MAX_CLOSE_CHAIN_LENGTH, 8);
     let _layout = RecursiveProofLayout::from_step_roots(
         &env,
         BytesN::from_array(&env, &[7u8; 32]),
