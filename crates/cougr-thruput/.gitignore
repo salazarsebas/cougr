@@ -1,0 +1,6 @@
+/target/
+/.thruput/
+/node_modules/
+/dist/
+*.elf
+*.rv32a
