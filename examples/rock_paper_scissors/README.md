@@ -52,7 +52,7 @@ Use **ZK circuits** when the game logic itself must remain private - for example
 ```rust
 new_match(player_a, player_b, best_of: 3)
 ```
-Creates a best-of-N match (1, 3, 5, etc.)
+Creates a best-of-N match where `best_of` must be odd and `>= 1` (1, 3, 5, etc.). Both `player_a` and `player_b` must authorize the call and be distinct addresses. The contract holds a single match slot and refuses to overwrite an unfinished match (`Phase::Committing` or `Phase::Revealing`), so a match abandoned by both players blocks the contract until it reaches `Phase::Resolved`.
 
 ### 2. Commit Phase
 Both players compute and submit hashes:

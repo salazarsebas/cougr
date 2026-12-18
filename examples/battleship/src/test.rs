@@ -45,7 +45,8 @@ fn make_commitment(env: &Env, board: &[u32; 100], salt: &BytesN<32>) -> BytesN<3
 
 #[test]
 fn test_new_game() {
-    let (_env, client, player_a, player_b) = setup_game();
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
 
     client.new_game(&player_a, &player_b);
 
@@ -463,4 +464,60 @@ fn test_attack_before_commit() {
 
     // Try to attack before boards are committed
     client.attack(&player_a, &0, &0);
+}
+
+#[test]
+#[should_panic]
+fn test_new_game_requires_auth() {
+    let (_env, client, player_a, player_b) = setup_game();
+
+    // No auth mocked: neither player has authorized starting the game
+    client.new_game(&player_a, &player_b);
+}
+
+#[test]
+#[should_panic(expected = "Players must be distinct")]
+fn test_new_game_rejects_same_player() {
+    let (env, client, player_a, _player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_a);
+}
+
+#[test]
+#[should_panic(expected = "Game already in progress")]
+fn test_new_game_rejects_overwrite_while_in_progress() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_b);
+
+    let player_c = Address::generate(&env);
+    let player_d = Address::generate(&env);
+    client.new_game(&player_c, &player_d);
+}
+
+#[test]
+fn test_new_game_allowed_after_finished() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_b);
+
+    let mut state = client.get_state();
+    state.turn_state.phase = Phase::Finished;
+    state.winner = Some(player_a.clone());
+    env.as_contract(&client.address, || {
+        env.storage().instance().set(&GAME_KEY, &state);
+    });
+
+    let player_c = Address::generate(&env);
+    let player_d = Address::generate(&env);
+    client.new_game(&player_c, &player_d);
+
+    let new_state = client.get_state();
+    assert_eq!(new_state.player_a, player_c);
+    assert_eq!(new_state.player_b, player_d);
+    assert_eq!(new_state.turn_state.phase, Phase::Setup);
+    assert_eq!(new_state.winner, None);
 }

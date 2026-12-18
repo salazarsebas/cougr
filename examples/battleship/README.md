@@ -44,6 +44,7 @@ END PHASE (anti-cheat)
 ```rust
 new_game(player_a, player_b)
 ```
+Both `player_a` and `player_b` must authorize the call and be distinct addresses. The contract holds a single game slot and refuses to overwrite an unfinished game (`Phase::Setup` or `Phase::Attack`); because there is no reveal timeout, a game abandoned by both players blocks the contract until it reaches `Phase::Finished`.
 
 Each player computes off-chain:
 ```rust

@@ -29,7 +29,8 @@ fn make_hash(env: &Env, choice: u32, salt: &BytesN<32>) -> BytesN<32> {
 
 #[test]
 fn test_new_match() {
-    let (_env, client, player_a, player_b) = setup_game();
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
 
     client.new_match(&player_a, &player_b, &3);
 
@@ -349,9 +350,6 @@ fn test_component_traits() {
 
 #[test]
 fn test_all_nine_combinations() {
-    let (env, client, player_a, player_b) = setup_game();
-    env.mock_all_auths();
-
     let combinations = [
         (0, 0, 0, 0, 1), // RR -> draw
         (0, 1, 0, 1, 0), // RP -> B wins
@@ -365,6 +363,9 @@ fn test_all_nine_combinations() {
     ];
 
     for (idx, (choice_a, choice_b, exp_a, exp_b, exp_draw)) in combinations.iter().enumerate() {
+        let (env, client, player_a, player_b) = setup_game();
+        env.mock_all_auths();
+
         client.new_match(&player_a, &player_b, &1);
 
         let salt_a = BytesN::from_array(&env, &[(idx * 2) as u8; 32]);
@@ -381,4 +382,85 @@ fn test_all_nine_combinations() {
         assert_eq!(score.wins_b, *exp_b, "Test {} failed for wins_b", idx);
         assert_eq!(score.draws, *exp_draw, "Test {} failed for draws", idx);
     }
+}
+
+#[test]
+#[should_panic]
+fn test_new_match_requires_auth() {
+    let (_env, client, player_a, player_b) = setup_game();
+
+    // No auth mocked: neither player has authorized starting the match
+    client.new_match(&player_a, &player_b, &3);
+}
+
+#[test]
+#[should_panic(expected = "Players must be distinct")]
+fn test_new_match_rejects_same_player() {
+    let (env, client, player_a, _player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_a, &3);
+}
+
+#[test]
+#[should_panic(expected = "best_of must be odd and >= 1")]
+fn test_new_match_rejects_zero_best_of() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &0);
+}
+
+#[test]
+#[should_panic(expected = "best_of must be odd and >= 1")]
+fn test_new_match_rejects_even_best_of() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &2);
+}
+
+#[test]
+#[should_panic(expected = "Match already in progress")]
+fn test_new_match_rejects_overwrite_while_in_progress() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &3);
+
+    let player_c = Address::generate(&env);
+    let player_d = Address::generate(&env);
+    client.new_match(&player_c, &player_d, &3);
+}
+
+#[test]
+fn test_new_match_allowed_after_resolved() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &1);
+
+    let salt_a = BytesN::from_array(&env, &[1u8; 32]);
+    let salt_b = BytesN::from_array(&env, &[2u8; 32]);
+    client.commit(&player_a, &make_hash(&env, 0, &salt_a)); // Rock
+    client.commit(&player_b, &make_hash(&env, 2, &salt_b)); // Scissors
+    client.reveal(&player_a, &0, &salt_a);
+    client.reveal(&player_b, &2, &salt_b);
+
+    assert_eq!(client.get_state().phase, Phase::Resolved);
+
+    let player_c = Address::generate(&env);
+    let player_d = Address::generate(&env);
+    client.new_match(&player_c, &player_d, &3);
+
+    let state = client.get_state();
+    assert_eq!(state.phase, Phase::Committing);
+    assert_eq!(state.round, 1);
+    assert_eq!(state.winner, None);
+
+    let score = client.get_score();
+    assert_eq!(score.wins_a, 0);
+    assert_eq!(score.wins_b, 0);
+    assert_eq!(score.draws, 0);
+    assert_eq!(score.best_of, 3);
 }

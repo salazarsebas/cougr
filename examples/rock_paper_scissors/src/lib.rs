@@ -121,6 +121,23 @@ pub struct RockPaperScissorsContract;
 #[contractimpl]
 impl RockPaperScissorsContract {
     pub fn new_match(env: Env, player_a: Address, player_b: Address, best_of: u32) {
+        player_a.require_auth();
+        player_b.require_auth();
+
+        if player_a == player_b {
+            panic!("Players must be distinct");
+        }
+
+        if best_of == 0 || best_of & 1 == 0 {
+            panic!("best_of must be odd and >= 1");
+        }
+
+        if let Some(existing) = env.storage().instance().get::<_, GameState>(&GAME_KEY) {
+            if existing.match_state.phase != Phase::Resolved {
+                panic!("Match already in progress");
+            }
+        }
+
         let game = GameState {
             player_a,
             player_b,

@@ -93,6 +93,19 @@ pub struct BattleshipContract;
 #[contractimpl]
 impl BattleshipContract {
     pub fn new_game(env: Env, player_a: Address, player_b: Address) {
+        player_a.require_auth();
+        player_b.require_auth();
+
+        if player_a == player_b {
+            panic!("Players must be distinct");
+        }
+
+        if let Some(existing) = env.storage().instance().get::<_, GameState>(&GAME_KEY) {
+            if existing.turn_state.phase != Phase::Finished {
+                panic!("Game already in progress");
+            }
+        }
+
         let zero_hash = BytesN::from_array(&env, &[0u8; 32]);
         let game = GameState {
             player_a: player_a.clone(),
