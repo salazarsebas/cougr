@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **Breaking for `examples/blind_auction` users.** `AuctionConfig` adds the
+  `admin`, `commit_deadline`, and `reveal_deadline` fields, which changes its
+  stored layout. `init_auction` now takes those values, requires admin auth,
+  validates the deadlines, and refuses re-initialization. A new `commit_bid`
+  entrypoint stores a bidder-bound binding in persistent storage before the
+  commit deadline, and `reveal_bid` now requires bidder auth, checks the
+  binding and phase window, and allows only one reveal per bidder.
 - **Breaking for `zk::experimental` BLS12-381 users.**
   `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
   of raw G2 public keys, so same-message aggregation can no longer be forged
