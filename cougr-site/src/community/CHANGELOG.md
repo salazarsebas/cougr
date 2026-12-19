@@ -11,6 +11,11 @@
   possession with `PopVerifiedKey::verify`. The previous behaviour is kept as
   `bls12_381_verify_aggregated_same_msg_unchecked`, for keys whose proofs were
   already checked.
+- **Breaking for Beta accounts users.** `SessionKey` now stores an authorized
+  `delegate: Address`, and session creation requires a delegate. The contract
+  type's XDR shape changed, so sessions stored by earlier versions cannot be
+  decoded and must be re-created. Session intents now require the delegate's
+  Soroban authorization over the account, key id, nonce, and action hash.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).

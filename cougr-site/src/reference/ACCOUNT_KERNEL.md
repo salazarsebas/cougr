@@ -71,6 +71,7 @@ The replay implementation lives in:
 Session state now includes:
 
 - unique `key_id`
+- the delegate address approved by the account owner
 - scoped allowed actions
 - operation budget
 - expiration timestamp
@@ -78,6 +79,7 @@ Session state now includes:
 
 Session enforcement requires all of:
 
+- the stored delegate authorizes the exact session intent
 - session exists
 - action is in scope
 - session is not expired
@@ -85,6 +87,11 @@ Session enforcement requires all of:
 - intent nonce matches `next_nonce`
 
 On success the session consumes one operation and advances `next_nonce`.
+The delegate uses Soroban `require_auth_for_args` over the account, session key
+id, nonce, and `action_hash`; a relayer may submit the transaction, but only
+the approved delegate can authorize it. A session must be created with a
+delegate address through `SessionBuilder::delegate` or the explicit delegate
+argument to `SessionManager::approve`.
 
 ## Signers
 
@@ -93,7 +100,9 @@ Current base signer implementations:
 - direct owner signer
   - uses `require_auth`
 - session signer
-  - explicit non-fallback session path evaluated by the kernel
+  - loads the stored session and requires the delegate's authorization over
+    the account, key id, nonce, and action hash before policy checks or
+    consumption
 - secp256r1 passkey signer
   - verifies signatures against registered passkeys
 
