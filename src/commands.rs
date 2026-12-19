@@ -1,9 +1,16 @@
 use crate::component::ComponentStorage;
-use crate::simple_world::{EntityId, SimpleWorld};
+use crate::simple_world::{EntityId, SimpleWorld, MAX_ENTITY_ID};
 use alloc::vec::Vec;
 use soroban_sdk::{Bytes, Symbol};
 
+/// First id handed out as a queue-local spawn handle.
+///
+/// Worlds assign ids at or below [`MAX_ENTITY_ID`], so this range cannot name a
+/// real entity until `apply` resolves it.
+const FIRST_QUEUE_HANDLE: EntityId = MAX_ENTITY_ID + 1;
+
 /// The kind of structural change to apply.
+#[derive(Clone, Copy)]
 enum CommandKind {
     Spawn,
     Despawn,
@@ -24,6 +31,30 @@ struct CommandEntry {
 ///
 /// Instead of mutating the world directly while iterating entities,
 /// systems can queue commands and apply them after iteration completes.
+/// [`CommandQueue::spawn`] returns a queue-local handle that later commands in
+/// the same queue can use, so an entity can be spawned and populated in one
+/// batch. [`CommandQueue::apply`] resolves every handle to the real entity id
+/// assigned by the world and returns those ids in spawn order.
+///
+/// # Id invariants
+///
+/// - Real entity ids come from `SimpleWorld::spawn_entity`. They are unique,
+///   monotonically increasing, and never reused.
+/// - Handles come from the upper half of the `u32` space. They are unique and
+///   monotonically increasing within a queue, and no handle ever collides with
+///   a real entity id.
+/// - A handle is valid only in the queue that issued it, and only after its
+///   `spawn` command is queued. Handles are not portable between queues: if
+///   another queue issued the same numeric value, that queue resolves it to
+///   its own spawn. A reserved-range value with no matching earlier spawn in
+///   the queue is a programming error and panics during `apply`.
+/// - Two queues in the same stage may issue the same numeric handle. Each
+///   queue resolves it against its own spawns, so the resulting real ids stay
+///   distinct.
+///
+/// `apply` currently targets `SimpleWorld`. `ArchetypeWorld` has its own id
+/// counter, so a future command queue backend for it must apply the same
+/// [`MAX_ENTITY_ID`] limit before reusing these handles.
 ///
 /// # Example
 /// ```
@@ -35,16 +66,16 @@ struct CommandEntry {
 /// let mut world = SimpleWorld::new(&env);
 /// let mut commands = CommandQueue::new();
 ///
-/// commands.spawn();
+/// let bullet = commands.spawn();
+/// commands.add_component(bullet, symbol_short!("bullet"), Bytes::new(&env));
 /// let spawned = commands.apply(&mut world);
-/// commands = CommandQueue::new();
-/// commands.add_component(spawned[0], symbol_short!("bullet"), Bytes::new(&env));
-/// commands.apply(&mut world);
 ///
+/// assert_ne!(bullet, spawned[0]);
 /// assert!(world.has_component(spawned[0], &symbol_short!("bullet")));
 /// ```
 pub struct CommandQueue {
     commands: Vec<CommandEntry>,
+    next_handle: EntityId,
 }
 
 impl CommandQueue {
@@ -52,21 +83,52 @@ impl CommandQueue {
     pub fn new() -> Self {
         Self {
             commands: Vec::new(),
+            next_handle: FIRST_QUEUE_HANDLE,
         }
     }
 
-    /// Queue a new entity spawn. The entity ID is assigned when `apply()` is called.
-    pub fn spawn(&mut self) {
+    /// Queue a new entity spawn and return its queue-local handle.
+    ///
+    /// Pass the returned handle to other commands on this queue to populate or
+    /// remove the entity in the same batch. The world assigns the real entity
+    /// id when [`CommandQueue::apply`] runs, and `apply` returns those ids in
+    /// spawn order.
+    ///
+    /// # Panics
+    ///
+    /// Panics after `u32::MAX - MAX_ENTITY_ID` spawns are queued in one queue.
+    pub fn spawn(&mut self) -> EntityId {
+        let handle = self.next_handle;
+        self.next_handle = handle
+            .checked_add(1)
+            .expect("CommandQueue spawn handle space exhausted");
         self.commands.push(CommandEntry {
             kind: CommandKind::Spawn,
-            entity_id: None,
+            entity_id: Some(handle),
             component_type: None,
             data: None,
             storage: ComponentStorage::Table,
         });
+        handle
+    }
+
+    /// Resolve a real entity id or a handle issued earlier by this queue.
+    fn resolve(entity_id: EntityId, resolved: &[(EntityId, EntityId)]) -> EntityId {
+        if entity_id <= MAX_ENTITY_ID {
+            return entity_id;
+        }
+        resolved
+            .iter()
+            .find(|(handle, _)| *handle == entity_id)
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("CommandQueue handle was not spawned by this queue"))
     }
 
     /// Queue an entity despawn.
+    ///
+    /// Accepts a real entity id or a handle returned by [`CommandQueue::spawn`]
+    /// on this queue. Despawning a handle after its spawn command removes any
+    /// components queued for that entity before the despawn.
     pub fn despawn(&mut self, entity_id: EntityId) {
         self.commands.push(CommandEntry {
             kind: CommandKind::Despawn,
@@ -78,6 +140,9 @@ impl CommandQueue {
     }
 
     /// Queue adding a component (Table storage) to an entity.
+    ///
+    /// Accepts a real entity id or a handle returned by [`CommandQueue::spawn`]
+    /// on this queue.
     pub fn add_component(&mut self, entity_id: EntityId, component_type: Symbol, data: Bytes) {
         self.commands.push(CommandEntry {
             kind: CommandKind::AddComponent,
@@ -89,6 +154,9 @@ impl CommandQueue {
     }
 
     /// Queue adding a component with Sparse storage to an entity.
+    ///
+    /// Accepts a real entity id or a handle returned by [`CommandQueue::spawn`]
+    /// on this queue.
     pub fn add_sparse_component(
         &mut self,
         entity_id: EntityId,
@@ -105,6 +173,9 @@ impl CommandQueue {
     }
 
     /// Queue removing a component from an entity.
+    ///
+    /// Accepts a real entity id or a handle returned by [`CommandQueue::spawn`]
+    /// on this queue.
     pub fn remove_component(&mut self, entity_id: EntityId, component_type: Symbol) {
         self.commands.push(CommandEntry {
             kind: CommandKind::RemoveComponent,
@@ -117,20 +188,34 @@ impl CommandQueue {
 
     /// Apply all queued commands to the world in order.
     ///
-    /// Returns the IDs of any spawned entities (in spawn order).
+    /// Spawn handles from this queue are resolved to the real ids assigned by
+    /// the world. A handle can only be used after its spawn command appears in
+    /// the queue, so a despawn queued after a spawn removes that newly spawned
+    /// entity. Commands after that despawn can still add components, matching
+    /// `SimpleWorld::despawn_entity` behavior.
+    ///
+    /// Returns the real ids of spawned entities in spawn order.
     /// Consumes the queue.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a command uses a reserved-range value whose spawn command
+    /// does not appear earlier in this queue.
     pub fn apply(self, world: &mut SimpleWorld) -> Vec<EntityId> {
         let mut spawned_ids = Vec::new();
+        let mut resolved = Vec::new();
 
         for entry in self.commands {
             match entry.kind {
                 CommandKind::Spawn => {
+                    let handle = entry.entity_id.expect("spawn command missing handle");
                     let id = world.spawn_entity();
+                    resolved.push((handle, id));
                     spawned_ids.push(id);
                 }
                 CommandKind::Despawn => {
                     if let Some(entity_id) = entry.entity_id {
-                        world.despawn_entity(entity_id);
+                        world.despawn_entity(Self::resolve(entity_id, &resolved));
                     }
                 }
                 CommandKind::AddComponent => {
@@ -138,7 +223,7 @@ impl CommandQueue {
                         (entry.entity_id, entry.component_type, entry.data)
                     {
                         world.add_component_with_storage(
-                            entity_id,
+                            Self::resolve(entity_id, &resolved),
                             component_type,
                             data,
                             entry.storage,
@@ -149,7 +234,8 @@ impl CommandQueue {
                     if let (Some(entity_id), Some(component_type)) =
                         (entry.entity_id, entry.component_type)
                     {
-                        world.remove_component(entity_id, &component_type);
+                        world
+                            .remove_component(Self::resolve(entity_id, &resolved), &component_type);
                     }
                 }
             }
@@ -313,5 +399,131 @@ mod tests {
 
         queue.despawn(1);
         assert_eq!(queue.len(), 4);
+    }
+
+    #[test]
+    fn test_spawn_handle_populates_entity_in_one_queue() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let mut queue = CommandQueue::new();
+
+        let handle = queue.spawn();
+        assert!(handle > MAX_ENTITY_ID);
+        let table_data = Bytes::from_array(&env, &[7]);
+        let sparse_data = Bytes::from_array(&env, &[8]);
+        queue.add_component(handle, symbol_short!("pos"), table_data.clone());
+        queue.add_sparse_component(handle, symbol_short!("tag"), sparse_data.clone());
+
+        let spawned = queue.apply(&mut world);
+
+        assert_eq!(spawned.len(), 1);
+        assert_ne!(handle, spawned[0]);
+        assert_eq!(
+            world.get_component(spawned[0], &symbol_short!("pos")),
+            Some(table_data)
+        );
+        assert_eq!(
+            world.get_component(spawned[0], &symbol_short!("tag")),
+            Some(sparse_data)
+        );
+        assert_eq!(world.table_component_count(&symbol_short!("pos")), 1);
+        assert_eq!(world.table_component_count(&symbol_short!("tag")), 0);
+    }
+
+    #[test]
+    fn test_reserved_handles_are_unique_and_monotonic() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let mut queue = CommandQueue::new();
+
+        let first = queue.spawn();
+        let second = queue.spawn();
+        let third = queue.spawn();
+
+        assert!(first > MAX_ENTITY_ID);
+        assert!(first < second);
+        assert!(second < third);
+
+        let spawned = queue.apply(&mut world);
+        assert_eq!(spawned.len(), 3);
+        assert_eq!(spawned[0] + 1, spawned[1]);
+        assert_eq!(spawned[1] + 1, spawned[2]);
+    }
+
+    #[test]
+    fn test_two_queues_resolve_the_same_handle_separately() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+
+        let mut first_queue = CommandQueue::new();
+        let first_handle = first_queue.spawn();
+        first_queue.add_component(
+            first_handle,
+            symbol_short!("pos"),
+            Bytes::from_array(&env, &[1]),
+        );
+
+        let mut second_queue = CommandQueue::new();
+        let second_handle = second_queue.spawn();
+        assert_eq!(first_handle, second_handle);
+        second_queue.add_component(
+            second_handle,
+            symbol_short!("pos"),
+            Bytes::from_array(&env, &[2]),
+        );
+
+        let first_ids = first_queue.apply(&mut world);
+        let second_ids = second_queue.apply(&mut world);
+
+        assert_ne!(first_ids[0], second_ids[0]);
+        assert_eq!(
+            world
+                .get_component(first_ids[0], &symbol_short!("pos"))
+                .unwrap()
+                .get(0),
+            Some(1)
+        );
+        assert_eq!(
+            world
+                .get_component(second_ids[0], &symbol_short!("pos"))
+                .unwrap()
+                .get(0),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn test_despawn_reserved_entity_then_add_component() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let mut queue = CommandQueue::new();
+
+        let handle = queue.spawn();
+        queue.add_component(handle, symbol_short!("pos"), Bytes::from_array(&env, &[1]));
+        queue.despawn(handle);
+        queue.add_component(
+            handle,
+            symbol_short!("after"),
+            Bytes::from_array(&env, &[2]),
+        );
+
+        let spawned = queue.apply(&mut world);
+
+        assert_eq!(spawned.len(), 1);
+        assert!(!world.has_component(spawned[0], &symbol_short!("pos")));
+        assert!(world.has_component(spawned[0], &symbol_short!("after")));
+        assert_eq!(world.next_entity_id(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "CommandQueue handle was not spawned by this queue")]
+    fn test_handle_used_before_its_spawn_panics() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let mut queue = CommandQueue::new();
+
+        queue.add_component(FIRST_QUEUE_HANDLE, symbol_short!("pos"), Bytes::new(&env));
+        queue.spawn();
+        queue.apply(&mut world);
     }
 }

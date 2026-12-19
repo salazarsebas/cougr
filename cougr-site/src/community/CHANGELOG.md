@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`cougr_core::SimpleWorld::spawn_entity`** now stops at `MAX_ENTITY_ID` so the upper half of the `u32` id space can hold deferred `CommandQueue` handles. This only affects worlds that assign more than 2.1 billion entity ids.
 - **Breaking for `zk::experimental` BLS12-381 users.**
   `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
   of raw G2 public keys, so same-message aggregation can no longer be forged
@@ -21,6 +22,7 @@
 
 ### Added
 
+- **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
 - **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
   `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
   verifying a proof), `bls12_381_hash_message`, and the distinct

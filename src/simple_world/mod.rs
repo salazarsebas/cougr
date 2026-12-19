@@ -10,6 +10,13 @@ use soroban_sdk::{contracttype, Bytes, Env, IntoVal, Map, Symbol, TryFromVal, Va
 /// Simple entity ID type for Soroban-optimized ECS.
 pub type EntityId = u32;
 
+/// Highest entity id a world assigns directly.
+///
+/// Ids above this boundary belong to deferred `CommandQueue` handles and are
+/// never issued by `spawn_entity`. This keeps queue handles distinguishable
+/// from real entity ids without a second id type.
+pub const MAX_ENTITY_ID: EntityId = u32::MAX / 2;
+
 /// Simplified game world optimized for Soroban on-chain storage.
 ///
 /// Uses `Map`-based storage for O(log n) component lookups instead of
@@ -90,9 +97,19 @@ impl SimpleWorld {
         self.components.env()
     }
 
+    /// Assign the next entity id.
+    ///
+    /// Ids are unique, monotonic, and never reused. Assignment stops at
+    /// [`MAX_ENTITY_ID`] so the upper half of the `u32` space remains available
+    /// for deferred `CommandQueue` handles.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the world has already assigned [`MAX_ENTITY_ID`].
     pub fn spawn_entity(&mut self) -> EntityId {
         let id = self.next_entity_id;
-        self.next_entity_id += 1;
+        assert!(id <= MAX_ENTITY_ID, "SimpleWorld entity id space exhausted");
+        self.next_entity_id = id + 1;
         id
     }
 
