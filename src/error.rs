@@ -22,6 +22,9 @@ pub enum CougrError {
     ResourceNotFound = 6,
     /// Storage operation failed
     StorageError = 7,
+    /// A `SimpleWorld` view does not match the `StorageWorld` baseline it is
+    /// being written back to
+    StaleWorldView = 9,
 }
 
 /// Convenience type alias for Results using CougrError

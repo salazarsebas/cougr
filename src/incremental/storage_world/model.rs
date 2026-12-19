@@ -15,6 +15,14 @@ pub struct WorldMetadata {
     pub entity_ids: soroban_sdk::Vec<u32>,
 }
 
+/// State of a `StorageWorld` when it last built a `SimpleWorld` view, used to
+/// reject stale or foreign views on write-back.
+pub(super) struct ViewBaseline {
+    pub(super) version: u64,
+    pub(super) next_entity_id: EntityId,
+    pub(super) loaded_entity_ids: alloc::vec::Vec<EntityId>,
+}
+
 /// Cached entity data loaded from persistent storage.
 pub(super) struct LoadedEntity {
     pub(super) entity_id: EntityId,

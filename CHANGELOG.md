@@ -70,6 +70,19 @@
 
 ### Fixed
 
+- **`StorageWorld` views answer index-backed queries and can be written
+  back** - `StorageWorld::to_simple_world` now builds the view through
+  `add_component_with_storage`, so `get_entities_with_component` and the
+  other index-backed queries find loaded entities; views are table-only.
+  The new `StorageWorld::apply_simple_world` writes a view's component
+  adds, updates, removals, despawns, and spawns back through the existing
+  `StorageWorld` methods, and returns the new `CougrError::StaleWorldView`
+  (code 9) for a view that is stale or was not built from this world. An
+  entity missing from the view is despawned, including one whose last
+  component was removed in the view. `to_simple_world` now takes
+  `&mut self` to record the view's baseline, and `CougrError` gaining a
+  variant breaks exhaustive `match` statements downstream; add a
+  `StaleWorldView` arm (or a wildcard) when upgrading.
 - **Hidden-info CLI template** - authenticate the dealer and player, freeze the
   deck root at initialization, and accept only one verified deal per seat.
   `init_table` now takes the dealer and root and returns `Result<TableConfig, TableError>`;
