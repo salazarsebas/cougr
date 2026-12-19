@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **Breaking for `zk::experimental::hash_state_root` users.** The state root
+  now hashes `0x02 || count_be32 || for each blob: len_be32 || blob` instead of
+  the plain concatenation of blobs, so it commits to blob boundaries, count, and
+  order (`[ab, c]` and `[a, bc]` no longer collide, nor do `[a]` and `[a, ""]`).
+  The signature is unchanged, but every root differs from one computed with the
+  old encoding: recompute stored roots and update any off-chain prover to the
+  layout documented on the function.
 - **Breaking for `zk::experimental` BLS12-381 users.**
   `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
   of raw G2 public keys, so same-message aggregation can no longer be forged
