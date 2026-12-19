@@ -22,6 +22,8 @@ pub enum CougrError {
     ResourceNotFound = 6,
     /// Storage operation failed
     StorageError = 7,
+    /// The world's encoded size exceeds the caller-supplied byte limit
+    WorldTooLarge = 8,
 }
 
 /// Convenience type alias for Results using CougrError

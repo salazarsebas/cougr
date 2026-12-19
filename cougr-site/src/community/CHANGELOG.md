@@ -28,6 +28,18 @@
 
 ### Added
 
+- **`SimpleWorld` size guard for instance storage** -
+  `SimpleWorld::encoded_size` returns the world's XDR-encoded size, and
+  `SimpleWorld::try_save_to_instance` and `SorobanGame::try_save_world` save
+  only when that size is within a caller-supplied byte limit, returning the
+  new `CougrError::WorldTooLarge` variant (code 8) otherwise. The unchecked
+  `save_to_instance` and `save_world` are unchanged. `docs/PERFORMANCE.md`
+  documents how to choose the limit from network settings, measured growth
+  for one, three, and five components per entity, and when to move to
+  `StorageWorld`. `CougrError` gaining a variant breaks exhaustive `match`
+  statements downstream; add a `WorldTooLarge` arm (or a wildcard) when
+  upgrading.
+
 - **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
   `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
   verifying a proof), `bls12_381_hash_message`, and the distinct
