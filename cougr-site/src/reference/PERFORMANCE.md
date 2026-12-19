@@ -109,6 +109,32 @@ Interpret the benchmark output in this order:
 4. `Query Cache Invalidation`
    If your world mutates every tick, cache benefits may collapse; optimize data shape first.
 
+## Soroban host budgets
+
+Core CI compares ten measurements against `benches/ecs_budget.json`. Each row
+records CPU instructions and memory bytes charged by the pinned Soroban host.
+The query fixture has 16 entities with position, eight of which also have
+velocity. The cache is measured on its first read, on a hit, and again after
+adding velocity to a ninth entity. Save and load each run in their own
+contract frame so the measurements include instance storage access.
+
+The counters cover host work. For example, spawning an entity currently only
+increments a native Rust counter and records zero in both columns. Use
+`cargo bench` for local wall-clock comparisons and a Wasm simulation when
+estimating transaction fees.
+
+Run the CI comparison from the repository root:
+
+```sh
+cargo test --locked --bench ecs_bench -- --budget | python3 benches/check_budget.py
+```
+
+Either metric can fail the check. A value more than 10% above its baseline
+fails, as does any positive charge where the baseline was zero. To accept an
+intentional cost change, run the same command with `--update` after
+`check_budget.py`. Review the baseline diff and explain the affected operations
+in the pull request.
+
 ## Decision Heuristics
 
 Choose `SimpleWorld` when:

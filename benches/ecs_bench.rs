@@ -3,6 +3,9 @@
 //! Uses `std::time::Instant` since `criterion` is not compatible with `#![no_std]`.
 //! Run with: `cargo bench`
 
+#[path = "ecs_bench/budget.rs"]
+mod budget;
+
 use std::time::Instant;
 use std::vec::Vec as StdVec;
 
@@ -385,6 +388,10 @@ fn bench_backend_mutation_comparison() {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--budget") {
+        budget::run();
+        return;
+    }
     println!("=== Cougr ECS Benchmarks ===");
     bench_spawn_entities();
     bench_component_insert_and_lookup();
