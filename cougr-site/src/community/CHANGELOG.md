@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **Breaking for Beta accounts users.** `IntentProof` now carries `authenticator_data` and `client_data_json`, and `IntentProof::secp256r1` now takes `env: &Env`. Update struct literals and call sites accordingly.
 - **Breaking for `zk::experimental` BLS12-381 users.**
   `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
   of raw G2 public keys, so same-message aggregation can no longer be forged
@@ -21,6 +22,7 @@
 
 ### Added
 
+- **WebAuthn passkey assertion verification in `cougr_core::accounts`** - `IntentProofKind::WebAuthn`, `IntentProof::webauthn`, on-chain WebAuthn assertion checks in `Secp256r1PasskeySigner`, and new `AccountError` variants (`WebAuthnInputTooLarge`, `InvalidWebAuthnData`, `WebAuthnChallengeMismatch`, `WebAuthnTypeMismatch`, `UserPresenceRequired`).
 - **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
   `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
   verifying a proof), `bls12_381_hash_message`, and the distinct
