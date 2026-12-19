@@ -35,11 +35,12 @@ Initialises the game with a die face count (≥ 2) and a Pedersen seed
 commitment. Internally calls `fair_dice()` to validate the parameters; the
 circuit spec is reconstructed from storage on every `roll` call.
 
-### `open_session(owner, max_rolls, expires_in) → ActiveSession`
+### `open_session(owner, delegate, max_rolls, expires_in) → ActiveSession`
 
-Creates a session scoped to the `"roll"` action. Requires one owner wallet
-signature. Returns an `ActiveSession` containing the `key_id` needed for
-subsequent `roll` calls.
+Creates a session scoped to the `"roll"` action and binds it to the
+owner-approved `delegate` address. Requires one owner wallet signature.
+Subsequent session intents require the delegate's Soroban authorization.
+Returns an `ActiveSession` containing the `key_id` needed for `roll` calls.
 
 ### `roll(owner, key_id, roll_result, nonce, proof) → bool`
 

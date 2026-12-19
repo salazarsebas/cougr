@@ -17,10 +17,11 @@ impl SessionManager {
     pub fn approve(
         env: &Env,
         owner: &Address,
+        delegate: &Address,
         scope: SessionScope,
     ) -> Result<SessionKey, AccountError> {
         let mut account = ContractAccount::new(owner.clone());
-        account.create_session(env, scope)
+        account.create_session(env, delegate.clone(), scope)
     }
 
     /// Create a session from a [`SessionBuilder`] chain.

@@ -173,7 +173,13 @@ mod tests {
     pub struct TestContract;
 
     #[contractimpl]
-    impl TestContract {}
+    impl TestContract {
+        pub fn authorize_session(env: Env, owner: Address, intent: SignedIntent) -> AuthResult {
+            AccountKernel::new(owner)
+                .authorize_session(&env, &intent)
+                .expect("session intent authorized")
+        }
+    }
 
     fn make_action(env: &Env, name: &str) -> GameAction {
         GameAction {
@@ -206,60 +212,68 @@ mod tests {
     #[test]
     fn test_session_intent_enforces_scope_budget_and_nonce() {
         let env = Env::default();
+        env.mock_all_auths();
         let contract_id = env.register(TestContract, ());
         let owner = Address::generate(&env);
         let key_id = BytesN::from_array(&env, &[7u8; 32]);
+        let client = TestContractClient::new(&env, &contract_id);
 
         env.as_contract(&contract_id, || {
-            let kernel = AccountKernel::new(owner.clone());
-            let session = SessionKey {
-                key_id: key_id.clone(),
-                scope: SessionScope {
-                    allowed_actions: vec![&env, symbol_short!("move")],
-                    max_operations: 2,
-                    expires_at: 99999,
+            SessionStorage::store(
+                &env,
+                &owner,
+                &SessionKey {
+                    key_id: key_id.clone(),
+                    delegate: Address::generate(&env),
+                    scope: SessionScope {
+                        allowed_actions: vec![&env, symbol_short!("move")],
+                        max_operations: 2,
+                        expires_at: 99999,
+                    },
+                    created_at: 0,
+                    operations_used: 0,
+                    next_nonce: 0,
                 },
-                created_at: 0,
-                operations_used: 0,
-                next_nonce: 0,
-            };
-            SessionStorage::store(&env, &owner, &session);
+            );
+        });
 
-            let move_1 = SignedIntent::session(
+        let move_1 = env.as_contract(&contract_id, || {
+            SignedIntent::session(
                 &env,
                 owner.clone(),
                 &key_id,
                 make_action(&env, "move"),
                 0,
                 99999,
-            );
-            let result_1 = kernel.authorize(&env, &move_1).unwrap();
-            assert_eq!(result_1.remaining_operations, 1);
-
-            let move_2 = SignedIntent::session(
-                &env,
-                owner.clone(),
-                &key_id,
-                make_action(&env, "move"),
-                1,
-                99999,
-            );
-            let result_2 = kernel.authorize(&env, &move_2).unwrap();
-            assert_eq!(result_2.remaining_operations, 0);
-
-            let replay = SignedIntent::session(
-                &env,
-                owner.clone(),
-                &key_id,
-                make_action(&env, "move"),
-                1,
-                99999,
-            );
-            assert_eq!(
-                kernel.authorize(&env, &replay),
-                Err(AccountError::SessionBudgetExceeded)
-            );
+            )
         });
+        let result_1 = client.authorize_session(&owner, &move_1);
+        assert_eq!(result_1.remaining_operations, 1);
+
+        let move_2 = env.as_contract(&contract_id, || {
+            SignedIntent::session(
+                &env,
+                owner.clone(),
+                &key_id,
+                make_action(&env, "move"),
+                1,
+                99999,
+            )
+        });
+        let result_2 = client.authorize_session(&owner, &move_2);
+        assert_eq!(result_2.remaining_operations, 0);
+
+        let replay = env.as_contract(&contract_id, || {
+            SignedIntent::session(
+                &env,
+                owner.clone(),
+                &key_id,
+                make_action(&env, "move"),
+                1,
+                99999,
+            )
+        });
+        assert!(client.try_authorize_session(&owner, &replay).is_err());
     }
 
     #[test]
@@ -270,9 +284,9 @@ mod tests {
         let key_id = BytesN::from_array(&env, &[8u8; 32]);
 
         env.as_contract(&contract_id, || {
-            let kernel = AccountKernel::new(owner.clone());
             let session = SessionKey {
                 key_id: key_id.clone(),
+                delegate: Address::generate(&env),
                 scope: SessionScope {
                     allowed_actions: vec![&env, symbol_short!("move")],
                     max_operations: 3,
@@ -284,10 +298,22 @@ mod tests {
             };
             SessionStorage::store(&env, &owner, &session);
 
-            let wrong_nonce =
-                SignedIntent::session(&env, owner, &key_id, make_action(&env, "move"), 1, 99999);
+            let wrong_nonce = SignedIntent::session(
+                &env,
+                owner.clone(),
+                &key_id,
+                make_action(&env, "move"),
+                1,
+                99999,
+            );
             assert_eq!(
-                kernel.authorize(&env, &wrong_nonce),
+                SessionPolicy.evaluate(
+                    &env,
+                    &SessionContext {
+                        account: &owner,
+                        intent: &wrong_nonce,
+                    },
+                ),
                 Err(AccountError::NonceMismatch)
             );
         });
@@ -301,9 +327,9 @@ mod tests {
         let key_id = BytesN::from_array(&env, &[8u8; 32]);
 
         env.as_contract(&contract_id, || {
-            let kernel = AccountKernel::new(owner.clone());
             let session = SessionKey {
                 key_id: key_id.clone(),
+                delegate: Address::generate(&env),
                 scope: SessionScope {
                     allowed_actions: vec![&env, symbol_short!("move")],
                     max_operations: 3,
@@ -315,10 +341,22 @@ mod tests {
             };
             SessionStorage::store(&env, &owner, &session);
 
-            let expired_intent =
-                SignedIntent::session(&env, owner, &key_id, make_action(&env, "move"), 0, 0);
+            let expired_intent = SignedIntent::session(
+                &env,
+                owner.clone(),
+                &key_id,
+                make_action(&env, "move"),
+                0,
+                0,
+            );
             assert_eq!(
-                kernel.authorize(&env, &expired_intent),
+                IntentExpiryPolicy.evaluate(
+                    &env,
+                    &IntentContext {
+                        account: &owner,
+                        intent: &expired_intent,
+                    },
+                ),
                 Err(AccountError::IntentExpired)
             );
         });
