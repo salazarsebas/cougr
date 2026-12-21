@@ -1,0 +1,9 @@
+#![cfg_attr(not(feature = "dev"), no_std)]
+
+thruput_sdk::declare_mock_contract!();
+
+mod implementation;
+
+pub use implementation::{
+    Error, GameEnded, GameState, MoveMade, MoveResult, TicTacToe, TicTacToeClient,
+};
