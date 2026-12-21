@@ -49,6 +49,15 @@
 
 ### Added
 
+- **Account storage lifetime management in `cougr_core::accounts`** -
+  persistent replay nonces and session-key lists now have their TTL refreshed
+  on successful reads and writes. The account-specific policy extends an entry
+  once fewer than 30 days remain, back to 120 days, so active accounts keep
+  their replay and session state without a TTL write on every access. TTL is
+  not an authorization or session-expiry boundary; session expiry still uses
+  `SessionScope.expires_at`. See
+  [Account Kernel](../reference/ACCOUNT_KERNEL.md#storage-lifetime).
+
 - **Namespaced `StorageWorld` with a bounded entity index in `cougr_core`** -
   new public API so a contract can hold several worlds and large worlds stay
   within per-entry size and write limits: `StorageWorld::load_metadata_with_namespace`,

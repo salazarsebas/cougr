@@ -66,6 +66,36 @@ The replay implementation lives in:
 - [src/accounts/replay.rs](../src/accounts/replay.rs)
 - [src/accounts/storage.rs](../src/accounts/storage.rs)
 
+## Storage lifetime
+
+Replay nonces (`acct_nonce`) and per-account session lists (`sess_keys`) are
+persistent contract entries. Cougr extends their TTL on every successful read
+or write so an active account does not lose replay or session state to entry
+archival.
+
+The policy lives in [src/accounts/ttl.rs](../src/accounts/ttl.rs):
+
+- `ACCOUNT_TTL_THRESHOLD` is 30 days, or 518,400 ledgers at five second ledger
+  close times.
+- `ACCOUNT_TTL_EXTEND_TO` is 120 days, or 2,073,600 ledgers. It stays below the
+  Stellar mainnet maximum entry TTL of 6,312,000 ledgers.
+
+An access extends the entry only when its remaining TTL is at or below the
+threshold, so ordinary reads and writes do not perform a TTL write on every
+call. The helper clamps the extension to the network maximum on chains with a
+lower limit.
+
+The read path extends an existing entry and leaves an absent key alone. The
+nonce default path, where `next_account_nonce` returns `0` because no entry
+exists, performs no extension. Removing an account's last session removes the
+session-list key and does not extend it afterward.
+
+TTL is not an authorization or session-expiry mechanism. TTL extension is
+permissionless: anyone may pay to keep an entry live, which changes who pays
+the extension cost, not who is authorized to act. Session expiry remains
+governed by `SessionScope.expires_at`, and replay protection remains governed
+by the stored nonce.
+
 ## Session Model
 
 Session state now includes:
