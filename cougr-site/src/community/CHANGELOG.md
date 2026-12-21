@@ -4,6 +4,32 @@
 
 ### Changed
 
+- **Breaking for Beta accounts users.** The `SignedIntent` action hash now uses
+  the `cougr.intent.v2` domain separator and binds
+  `env.ledger().network_id()` directly after it, so an intent signed on one
+  network cannot be replayed on another network that derives the same contract
+  address, including between Stellar Mainnet, Testnet and Futurenet. Use
+  `hash_intent_for_network` to hash against an explicit network id from tests or
+  off-chain harnesses. This is a breaking change in the hash format:
+  `cougr.intent.v2` is incompatible with `cougr.intent.v1`, so outstanding
+  intents must be recomputed and re-signed. The preimage layout is documented on
+  [`hash_intent_for_network`](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
+  `AccountKernel` returns the new `AccountError::InvalidActionHash` (54) instead
+  of `InvalidIntent` (41) when a recomputed hash does not match the stored one.
+  (#571)
+- **Breaking for `zk::experimental` scalar-encoding users.** `u32_to_scalar`,
+  `i32_to_scalar`, `u64_to_scalar` and the new `field_u64_to_scalar` now encode
+  canonical big-endian BN254 Fr bytes, matching Circom, snarkjs and the host's
+  `Scalar` decoding, instead of little-endian bytes in the first four or eight
+  positions. The legacy helpers delegate to the canonical `field_*`
+  implementations, so every integer public input a circuit emits is canonical.
+  Negative integers use the Circom-compatible signed field encoding (`r - |v|`),
+  and `field_i32_to_scalar` encodes `i32::MIN` as `r - 2^31` instead of
+  overflowing. `try_bytes32_to_scalar` rejects values greater than or equal to
+  the modulus with `ZKError::InvalidScalar`, while `bytes32_to_scalar_reduced`
+  performs an explicit modulo-`r` reduction for SHA-256 digests, so roots above
+  the modulus no longer fail `validate_groth16_contract`. The circuit adapters
+  in `zk::circuits` and `zk::advanced` use the canonical helpers. (#570)
 - **Breaking for `examples/blind_auction` users.** `AuctionConfig` adds the
   `admin`, `commit_deadline`, and `reveal_deadline` fields, which changes its
   stored layout. `init_auction` now takes those values, requires admin auth,
@@ -55,6 +81,13 @@
   `1..=max_guardians` before persisting account configuration.
 
 ### Added
+
+- **Explicit BN254 Fr conversion helpers in `zk::experimental`.**
+  `field_u64_to_scalar` encodes a `u64` canonically, `try_bytes32_to_scalar`
+  rejects values at or above the modulus with `ZKError::InvalidScalar` for
+  security-sensitive identifiers, and `bytes32_to_scalar_reduced` documents the
+  modulo-`r` reduction (and its `x`/`x + r` aliasing) for SHA-256 digests.
+  (#570)
 
 - **Account storage lifetime management in `cougr_core::accounts`** -
   persistent replay nonces and session-key lists now have their TTL refreshed
