@@ -1,18 +1,21 @@
 name: PR Issue Link Check
 
-# pull_request_target runs with write access to the base repo and has access
-# to the PR metadata (including the body) even for first-time contributors.
-# We do NOT check out untrusted code here – the script lives in the base repo.
+# Runs on pull_request with a read-only token: the check only reads the PR
+# body from the event payload and runs the parser from the base branch, so it
+# needs no write access. GitHub restricts pull_request_target on public repos
+# by default, and this workflow never needed it.
+# We do NOT check out PR code here: the scripts come from the base branch.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
     branches: [main, develop]
 
+permissions:
+  contents: read
+
 concurrency:
   # Key on the PR number so concurrent runs for the same PR cancel each other
-  # but runs for different PRs are independent.  github.ref is the base branch
-  # for pull_request_target, which would cause one PR to cancel the check on
-  # every other open PR targeting the same branch.
+  # but runs for different PRs are independent.
   group: pr-issue-link-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
@@ -35,7 +38,7 @@ jobs:
     # required status checks list in the branch protection rule for `main`.
     # -----------------------------------------------------------------------
     steps:
-      - name: Checkout base branch (scripts only – no PR code executed)
+      - name: Checkout base branch (scripts only, no PR code executed)
         uses: actions/checkout@v4
         with:
           ref: ${{ github.base_ref }}
