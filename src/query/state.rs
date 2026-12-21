@@ -3,12 +3,36 @@ use crate::simple_world::EntityId as SimpleEntityId;
 use crate::simple_world::SimpleWorld;
 use soroban_sdk::{Env, Vec};
 
+/// Identity tag for a `SimpleWorld` cache binding.
+///
+/// Uses the in-memory world address plus structural state. The address
+/// distinguishes simultaneously live worlds, while `version` and
+/// `next_entity_id` detect changes at that address. If a world is dropped and
+/// another world reuses its address with matching structural state, the tags
+/// can collide. This is an in-memory cache only, not a durable world identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SimpleWorldTag {
+    ptr: usize,
+    version: u64,
+    next_entity_id: u32,
+}
+
+impl SimpleWorldTag {
+    fn from_world(world: &SimpleWorld) -> Self {
+        Self {
+            ptr: world as *const SimpleWorld as usize,
+            version: world.version(),
+            next_entity_id: world.next_entity_id(),
+        }
+    }
+}
+
 /// Version-aware cache for a `SimpleQuery`.
 #[derive(Debug, Clone)]
 pub struct SimpleQueryState {
     query: SimpleQuery,
     cached_results: Vec<SimpleEntityId>,
-    cached_version: u64,
+    cached_tag: Option<SimpleWorldTag>,
 }
 
 impl SimpleQueryState {
@@ -16,24 +40,30 @@ impl SimpleQueryState {
         Self {
             query,
             cached_results: Vec::new(env),
-            cached_version: 0,
+            cached_tag: None,
         }
     }
 
     pub fn execute<'a>(&'a mut self, world: &SimpleWorld, env: &Env) -> &'a Vec<SimpleEntityId> {
-        if self.cached_version != world.version() {
+        let tag = SimpleWorldTag::from_world(world);
+        if self.cached_tag != Some(tag) {
             self.cached_results = self.query.execute(world, env);
-            self.cached_version = world.version();
+            self.cached_tag = Some(tag);
         }
         &self.cached_results
     }
 
     pub fn invalidate(&mut self) {
-        self.cached_version = 0;
+        self.cached_tag = None;
     }
 
     pub fn is_valid(&self, world_version: u64) -> bool {
-        self.cached_version == world_version
+        matches!(self.cached_tag, Some(tag) if tag.version == world_version)
+    }
+
+    /// Check whether the cache matches this specific world instance.
+    pub fn is_valid_for(&self, world: &SimpleWorld) -> bool {
+        self.cached_tag == Some(SimpleWorldTag::from_world(world))
     }
 
     pub fn query(&self) -> &SimpleQuery {
@@ -95,6 +125,11 @@ impl SimpleQueryCache {
     /// Check if the cache is up-to-date with the given world version.
     pub fn is_valid(&self, world_version: u64) -> bool {
         self.state.is_valid(world_version)
+    }
+
+    /// Check if the cache is up-to-date for a specific world instance.
+    pub fn is_valid_for(&self, world: &SimpleWorld) -> bool {
+        self.state.is_valid_for(world)
     }
 
     /// Returns the underlying query.
