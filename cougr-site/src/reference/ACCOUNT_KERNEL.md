@@ -33,13 +33,26 @@ The account subsystem is now organized around:
 - deterministic `action_hash`
 - proof material
 
-The deterministic hash is derived from:
+`action_hash` is SHA-256 over the following byte sequences concatenated in order.
 
-- nonce
-- expiry
-- signer identity fields
-- action system name
-- action bytes
+| Field | Encoding |
+| --- | --- |
+| Domain tag | The 15 ASCII bytes `cougr.intent.v1`, with no terminator. |
+| Account | `SignedIntent.account` as `SCVal` XDR (`SCV_ADDRESS`). |
+| Contract | `env.current_contract_address()` as `SCVal` XDR (`SCV_ADDRESS`). |
+| `nonce` | 8-byte unsigned integer, big-endian. |
+| `expires_at` | 8-byte unsigned Unix timestamp in seconds, big-endian. |
+| `signer.kind` | 4-byte unsigned integer, big-endian (`0` direct, `1` session, `2` passkey). |
+| `signer.session_key_id` | 32 raw bytes. Direct and passkey constructors supply 32 zero bytes. |
+| `signer.label` | `SCVal` XDR (`SCV_SYMBOL`). Direct and session constructors supply the empty symbol. |
+| `action.system_name` | `SCVal` XDR (`SCV_SYMBOL`). |
+| `action.data` | Raw bytes through the end of the input, with no length prefix or padding. |
+
+Use binary XDR, including the `SCVal` discriminant for each address and symbol.
+Symbol XDR includes a 4-byte big-endian length, the symbol's ASCII bytes, and
+zero padding to a 4-byte boundary. The proof and network ID are outside the hash input.
+The Beta Rust `SignedIntent` constructors and `recompute_hash` use the active
+contract context to resolve the contract address.
 
 ## Replay Protection
 
@@ -52,6 +65,36 @@ The replay implementation lives in:
 
 - [src/accounts/replay.rs](../src/accounts/replay.rs)
 - [src/accounts/storage.rs](../src/accounts/storage.rs)
+
+## Storage lifetime
+
+Replay nonces (`acct_nonce`) and per-account session lists (`sess_keys`) are
+persistent contract entries. Cougr extends their TTL on every successful read
+or write so an active account does not lose replay or session state to entry
+archival.
+
+The policy lives in [src/accounts/ttl.rs](../src/accounts/ttl.rs):
+
+- `ACCOUNT_TTL_THRESHOLD` is 30 days, or 518,400 ledgers at five second ledger
+  close times.
+- `ACCOUNT_TTL_EXTEND_TO` is 120 days, or 2,073,600 ledgers. It stays below the
+  Stellar mainnet maximum entry TTL of 6,312,000 ledgers.
+
+An access extends the entry only when its remaining TTL is at or below the
+threshold, so ordinary reads and writes do not perform a TTL write on every
+call. The helper clamps the extension to the network maximum on chains with a
+lower limit.
+
+The read path extends an existing entry and leaves an absent key alone. The
+nonce default path, where `next_account_nonce` returns `0` because no entry
+exists, performs no extension. Removing an account's last session removes the
+session-list key and does not extend it afterward.
+
+TTL is not an authorization or session-expiry mechanism. TTL extension is
+permissionless: anyone may pay to keep an entry live, which changes who pays
+the extension cost, not who is authorized to act. Session expiry remains
+governed by `SessionScope.expires_at`, and replay protection remains governed
+by the stored nonce.
 
 ## Session Model
 
@@ -84,6 +127,49 @@ Current base signer implementations:
 - secp256r1 passkey signer
   - verifies signatures against registered passkeys
 
+### Passkey proof formats
+
+`IntentProof` carries `kind`, `signature: BytesN<64>`, `authenticator_data: Bytes`,
+and `client_data_json: Bytes`. The signature is always raw P-256 `r || s`:
+bytes `0..32` are big-endian `r`, bytes `32..64` are big-endian `s`, and Soroban
+requires the low-S form. Non-WebAuthn proofs leave both byte fields empty.
+
+`IntentProofKind::Secp256r1` retains the legacy raw intent-hash proof. Its
+message is the 32-byte `action_hash`. `verify_secp256r1` hashes that message once
+with SHA-256 and verifies the signature over the digest.
+
+`IntentProofKind::WebAuthn` carries the fields a browser or phone authenticator
+returns. Verification runs these checks in order:
+
+1. `authenticator_data.len() <= 1024` and `client_data_json.len() <= 2048`;
+   otherwise `AccountError::WebAuthnInputTooLarge` (49).
+2. `authenticator_data.len() >= 37`; otherwise
+   `AccountError::InvalidWebAuthnData` (50). The layout is
+   `rpIdHash (32) | flags (1) | signCount (4, big-endian) | ...`.
+3. Bit 0 of byte 32 (the flags byte) is the user-presence flag and must be 1;
+   otherwise `AccountError::UserPresenceRequired` (53).
+4. `client_data_json` must be valid UTF-8 and a JSON object. A small parser reads
+   only the top-level string members `type` and `challenge`; nested values are
+   skipped. A missing, non-string, escaped, or duplicate `type`/`challenge`
+   returns `AccountError::InvalidWebAuthnData` (50).
+5. `type` must equal `webauthn.get`; otherwise
+   `AccountError::WebAuthnTypeMismatch` (52).
+6. `challenge` must equal the unpadded base64url encoding of the 32-byte
+   `action_hash` (43 characters, alphabet `A-Z a-z 0-9 - _`); otherwise
+   `AccountError::WebAuthnChallengeMismatch` (51).
+7. The signed message is the exact byte concatenation
+   `authenticator_data || SHA-256(client_data_json)` (at least 69 bytes).
+   `verify_secp256r1` hashes that message once with SHA-256 and verifies the
+   P-256 signature over the digest. A failed signature returns
+   `AccountError::InvalidSignature` (22) in test builds; on chain the host traps
+   and the transaction fails.
+
+Origin allowlists, `rpIdHash` comparison, and registration attestation
+verification are not part of this on-chain check. The client-side mapper in
+`packages/sdk-passkey` builds the same message and raw signature, and
+tests/passkey_vectors.rs verifies a committed real assertion end to end through
+`AccountKernel::authorize`.
+
 ## Policies
 
 The policy layer is intentionally reusable across account features.
@@ -96,6 +182,12 @@ Current base policies:
 - `GuardianPolicy`
 
 This is how device and recovery support now live under the same policy model instead of ad hoc checks.
+
+## Recovery Approvals
+
+A guardian's approval counts toward the recovery threshold only while that address is still a guardian. `RecoverableAccount::execute_recovery` checks every recorded approval against the guardian list at execution time, so removing a guardian during the timelock, for example a compromised one, also withdraws their approval.
+
+The approval itself stays on the `RecoveryRequest`. If the same address is added back as a guardian before execution, its earlier approval counts again.
 
 ## Auth Results
 

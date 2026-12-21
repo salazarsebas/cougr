@@ -52,6 +52,11 @@ app.run(&env).unwrap();
 
 extern crate alloc;
 
+// Test builds catch host panics from verification helpers so tests can assert
+// on structured `AccountError` values. Production builds stay `no_std`.
+#[cfg(any(test, feature = "testutils"))]
+extern crate std;
+
 // The `alloc` feature on soroban-sdk registers its own global allocator (a
 // bump-pointer allocator suited to Soroban's run-to-completion invocation
 // model). See soroban_sdk::alloc for details.
@@ -119,8 +124,9 @@ pub mod app {
     pub use crate::ecs_events::ObservableComponentTrait;
     pub use crate::rich_component::RichComponentTrait;
     pub use crate::system::{
-        context_system, named_app_system, named_context_system, named_system, world_system,
-        AppSystem, SimpleSystem, SystemContext, SystemSpec,
+        context_system, fallible_context_system, fallible_world_system, named_app_system,
+        named_context_system, named_system, world_system, AppSystem, FallibleContextSystem,
+        FallibleSystem, FallibleWorldSystem, SimpleSystem, SystemContext, SystemError, SystemSpec,
     };
 }
 
@@ -178,8 +184,10 @@ pub mod runtime {
         query::{SimpleQueryCache, SimpleQueryState},
         resource::Resource,
         system::{
-            context_system, named_app_system, named_context_system, named_system, world_system,
-            AppSystem, SimpleSystem, SystemContext, SystemSpec,
+            context_system, fallible_context_system, fallible_world_system, named_app_system,
+            named_context_system, named_system, world_system, AppSystem, FallibleContextSystem,
+            FallibleSystem, FallibleWorldSystem, SimpleSystem, SystemContext, SystemError,
+            SystemSpec,
         },
         Event, EventReader, EventWriter, Plugin, PluginGroup, QueryStorage, RuntimeWorld,
         RuntimeWorldMut, ScheduleError, ScheduleStage, SimpleQuery, SimpleQueryBuilder,

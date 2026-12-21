@@ -7,7 +7,7 @@
 
 use cougr_core::circuits::{hidden_cards, GameCircuitSpec};
 use cougr_core::zk::Groth16Proof;
-use soroban_sdk::{BytesN, Env};
+use soroban_sdk::{contracterror, BytesN, Env};
 
 use crate::components::TableConfig;
 
@@ -16,15 +16,19 @@ use crate::components::TableConfig;
 /// resource budget.
 pub const MAX_DECK_SIZE: u32 = 64;
 
-/// Why a table configuration is not usable.
+/// Why a table operation cannot proceed.
+#[contracterror]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
 pub enum TableError {
     /// `deck_size` is zero or above [`MAX_DECK_SIZE`].
-    DeckSizeOutOfRange,
+    DeckSizeOutOfRange = 1,
     /// `hand_size` is zero, or larger than the deck it is drawn from.
-    HandSizeOutOfRange,
+    HandSizeOutOfRange = 2,
     /// The circuit builder rejected these parameters.
-    UnsupportedLayout,
+    UnsupportedLayout = 3,
+    /// A table's dealer, root and layout cannot be replaced.
+    AlreadyInitialised = 4,
 }
 
 /// Validate table parameters before they are frozen into storage.

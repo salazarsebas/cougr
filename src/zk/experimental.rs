@@ -11,7 +11,9 @@ pub use super::advanced::{
 pub use super::batch::{hash_state_root, BatchProofContext};
 pub use super::bls12_381::{
     bls12_381_aggregate_signatures, bls12_381_g1_add, bls12_381_g1_msm, bls12_381_g1_mul,
-    bls12_381_pairing_check, bls12_381_verify_aggregated, bls12_381_verify_aggregated_same_msg,
+    bls12_381_hash_message, bls12_381_pairing_check, bls12_381_verify_aggregated,
+    bls12_381_verify_aggregated_same_msg, bls12_381_verify_aggregated_same_msg_unchecked,
+    bls12_381_verify_pop, PopVerifiedKey, BLS12_381_POP_DST, BLS12_381_SIG_DST,
 };
 pub use super::circuits::{
     CombatCircuit, CustomCircuit, CustomCircuitBuilder, InventoryCircuit, MovementCircuit,

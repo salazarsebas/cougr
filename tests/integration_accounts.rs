@@ -268,6 +268,81 @@ fn test_remove_guardian_cannot_violate_threshold() {
 }
 
 #[test]
+fn test_removed_guardian_approval_does_not_count_toward_recovery() {
+    let env = Env::default();
+    let contract_id = env.register(TestContract, ());
+    let owner = Address::generate(&env);
+    let config = RecoveryConfig {
+        threshold: 2,
+        timelock_period: 0,
+        max_guardians: 5,
+    };
+
+    env.as_contract(&contract_id, || {
+        let mut account = RecoverableAccount::new(owner, config, &env).unwrap();
+        let guardian_a = Address::generate(&env);
+        let guardian_b = Address::generate(&env);
+        let guardian_c = Address::generate(&env);
+        account.add_guardian(&env, guardian_a.clone()).unwrap();
+        account.add_guardian(&env, guardian_b.clone()).unwrap();
+
+        let new_owner = Address::generate(&env);
+        account.initiate_recovery(&env, new_owner.clone()).unwrap();
+        account.approve_recovery(&env, &guardian_a).unwrap();
+        account.approve_recovery(&env, &guardian_b).unwrap();
+
+        // C is added first so removing B keeps the guardian count at the threshold.
+        account.add_guardian(&env, guardian_c.clone()).unwrap();
+        account.remove_guardian(&env, &guardian_b).unwrap();
+
+        assert_eq!(
+            account.execute_recovery(&env),
+            Err(AccountError::ThresholdNotMet)
+        );
+
+        account.approve_recovery(&env, &guardian_c).unwrap();
+        assert_eq!(account.execute_recovery(&env), Ok(new_owner));
+    });
+}
+
+#[test]
+fn test_readded_guardian_approval_counts_again() {
+    let env = Env::default();
+    let contract_id = env.register(TestContract, ());
+    let owner = Address::generate(&env);
+    let config = RecoveryConfig {
+        threshold: 2,
+        timelock_period: 0,
+        max_guardians: 5,
+    };
+
+    env.as_contract(&contract_id, || {
+        let mut account = RecoverableAccount::new(owner, config, &env).unwrap();
+        let guardian_a = Address::generate(&env);
+        let guardian_b = Address::generate(&env);
+        let guardian_c = Address::generate(&env);
+        account.add_guardian(&env, guardian_a.clone()).unwrap();
+        account.add_guardian(&env, guardian_b.clone()).unwrap();
+        account.add_guardian(&env, guardian_c).unwrap();
+
+        let new_owner = Address::generate(&env);
+        account.initiate_recovery(&env, new_owner.clone()).unwrap();
+        account.approve_recovery(&env, &guardian_a).unwrap();
+        account.approve_recovery(&env, &guardian_b).unwrap();
+
+        account.remove_guardian(&env, &guardian_b).unwrap();
+        assert_eq!(
+            account.execute_recovery(&env),
+            Err(AccountError::ThresholdNotMet)
+        );
+
+        // The approval stays on the request, so it counts again once B is back.
+        account.add_guardian(&env, guardian_b).unwrap();
+        assert_eq!(account.execute_recovery(&env), Ok(new_owner));
+    });
+}
+
+#[test]
 fn test_device_manager_full_lifecycle() {
     let env = Env::default();
     let contract_id = env.register(TestContract, ());

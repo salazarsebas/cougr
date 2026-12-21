@@ -129,4 +129,13 @@ pub enum ScheduleError {
         stage: ScheduleStage,
         systems: Vec<String>,
     },
+    /// A fallible system returned an error. The stage stopped at that
+    /// system: its queued commands were discarded and later systems in
+    /// the stage did not run. Commands applied by earlier systems in
+    /// the stage remain applied, and direct world writes the failing
+    /// system made before returning the error are not undone.
+    SystemFailed {
+        system: String,
+        code: u32,
+    },
 }

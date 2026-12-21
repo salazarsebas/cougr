@@ -3,11 +3,12 @@ mod resources;
 #[cfg(test)]
 mod tests;
 
+use crate::change_tracker::ChangeTracker;
 use crate::hooks::{HookRegistry, OnAddHook, OnRemoveHook};
 use crate::resource::{Resource, ResourceTrait};
 use crate::scheduler::{ScheduleError, ScheduleStage, SimpleScheduler, SystemConfig, SystemGroup};
 use crate::simple_world::SimpleWorld;
-use crate::system::{AppSystem, SystemContext};
+use crate::system::{AppSystem, FallibleSystem, SystemContext, SystemError};
 use alloc::vec::Vec;
 use soroban_sdk::{Env, Symbol};
 
@@ -242,6 +243,68 @@ impl GameApp {
         self
     }
 
+    /// Add a fallible system to the default `Update` stage.
+    ///
+    /// If it returns an error, its queued commands are discarded,
+    /// later systems in the stage do not run, and `run` returns
+    /// `ScheduleError::SystemFailed` with the system's code and name.
+    pub fn add_fallible_system<S>(&mut self, name: &'static str, system: S) -> &mut Self
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.scheduler.add_fallible_system(name, system);
+        self
+    }
+
+    /// Add a fallible system with explicit scheduling rules.
+    pub fn add_fallible_system_with_config<S>(
+        &mut self,
+        name: &'static str,
+        system: S,
+        config: SystemConfig,
+    ) -> &mut Self
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.scheduler
+            .add_fallible_system_with_config(name, system, config);
+        self
+    }
+
+    /// Add a fallible system directly to a specific stage.
+    pub fn add_fallible_system_in_stage<S>(
+        &mut self,
+        stage: ScheduleStage,
+        name: &'static str,
+        system: S,
+    ) -> &mut Self
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.scheduler
+            .add_fallible_system_in_stage(stage, name, system);
+        self
+    }
+
+    /// Add a fallible context-aware closure to the default `Update` stage.
+    pub fn add_fallible_context_system<F>(&mut self, name: &'static str, system: F) -> &mut Self
+    where
+        F: for<'w, 'e, 'c> FnMut(&mut SystemContext<'w, 'e, 'c>) -> Result<(), SystemError>
+            + 'static,
+    {
+        self.scheduler.add_fallible_context_system(name, system);
+        self
+    }
+
+    /// Add a fallible world/env closure to the default `Update` stage.
+    pub fn add_fallible_world_system<F>(&mut self, name: &'static str, system: F) -> &mut Self
+    where
+        F: FnMut(&mut SimpleWorld, &Env) -> Result<(), SystemError> + 'static,
+    {
+        self.scheduler.add_fallible_world_system(name, system);
+        self
+    }
+
     /// Add one or more runtime systems using declarative specs.
     pub fn add_systems<G>(&mut self, systems: G) -> &mut Self
     where
@@ -307,6 +370,19 @@ impl GameApp {
         &self.scheduler
     }
 
+    /// Enable in-memory component change tracking for scheduled systems.
+    ///
+    /// Tracking is disabled by default.
+    pub fn enable_change_tracking(&mut self) -> &mut Self {
+        self.scheduler.enable_change_tracking();
+        self
+    }
+
+    /// Access changes recorded during the most recent or current tick.
+    pub fn change_tracker(&self) -> Option<&ChangeTracker> {
+        self.scheduler.change_tracker()
+    }
+
     pub fn hooks(&self) -> &HookRegistry {
         &self.hooks
     }
@@ -316,9 +392,20 @@ impl GameApp {
     }
 
     pub fn run_startup(&mut self, env: &Env) -> Result<(), ScheduleError> {
+        if self.startup_ran {
+            return Ok(());
+        }
+        self.scheduler.begin_tick();
+        self.run_startup_in_current_tick(env)
+    }
+
+    fn run_startup_in_current_tick(&mut self, env: &Env) -> Result<(), ScheduleError> {
         if !self.startup_ran {
-            self.scheduler
-                .run_stage(ScheduleStage::Startup, &mut self.world, env)?;
+            self.scheduler.run_stage_in_current_tick(
+                ScheduleStage::Startup,
+                &mut self.world,
+                env,
+            )?;
             self.startup_ran = true;
         }
         Ok(())
@@ -326,15 +413,19 @@ impl GameApp {
 
     /// Run one gameplay tick.
     pub fn run(&mut self, env: &Env) -> Result<(), ScheduleError> {
-        self.run_startup(env)?;
+        self.scheduler.begin_tick();
+        self.run_startup_in_current_tick(env)?;
         self.scheduler
-            .run_stage(ScheduleStage::PreUpdate, &mut self.world, env)?;
+            .run_stage_in_current_tick(ScheduleStage::PreUpdate, &mut self.world, env)?;
         self.scheduler
-            .run_stage(ScheduleStage::Update, &mut self.world, env)?;
+            .run_stage_in_current_tick(ScheduleStage::Update, &mut self.world, env)?;
+        self.scheduler.run_stage_in_current_tick(
+            ScheduleStage::PostUpdate,
+            &mut self.world,
+            env,
+        )?;
         self.scheduler
-            .run_stage(ScheduleStage::PostUpdate, &mut self.world, env)?;
-        self.scheduler
-            .run_stage(ScheduleStage::Cleanup, &mut self.world, env)?;
+            .run_stage_in_current_tick(ScheduleStage::Cleanup, &mut self.world, env)?;
         Ok(())
     }
 
