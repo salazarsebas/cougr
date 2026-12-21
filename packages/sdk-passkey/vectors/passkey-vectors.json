@@ -14,20 +14,20 @@
   "realAssertion": {
     "rpId": "cougr.test",
     "origin": "https://cougr.test",
-    "actionHash": "acf5d240f870b0e0fc1d5a43d4336a8a60bc487caef140c5f24bdbf6314a6cbb",
-    "challenge": "rPXSQPhwsOD8HVpD1DNqimC8SHyu8UDF8kvb9jFKbLs",
-    "publicKey": "04ff02d7a32e9fcec2d2bd0d06269d840cb04bf9e93617932f2dfc1c72f6689277b63ec5c3cadb79221c1cafec05b99409b7138c2e71c82a4948a69ef822794e92",
+    "actionHash": "f6710dc463581ab58750d2edfe5cc8a0868881e48c61afcfa73434336ed02600",
+    "challenge": "9nENxGNYGrWHUNLt_lzIoIaIgeSMYa_PpzQ0M27QJgA",
+    "publicKey": "04997651881bcd42db5013346abbe7fc85289bc5e073a6d444902879e066637bc19dd0d72a1bacf9da28cb1846b30dfae8dc5e67f682cb2a7901b4bfaf3948c3e1",
     "authenticatorData": "eaa0b50ba841022d6923e590d437995d33b44578283e596a28141f89a6ba61e00500000001",
-    "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"rPXSQPhwsOD8HVpD1DNqimC8SHyu8UDF8kvb9jFKbLs\",\"origin\":\"https://cougr.test\"}",
-    "clientDataHash": "cf3de73e306c4bd21c051e4ad9ece89a40472a2da69115298749bc1e781a086a",
-    "messageHex": "eaa0b50ba841022d6923e590d437995d33b44578283e596a28141f89a6ba61e00500000001cf3de73e306c4bd21c051e4ad9ece89a40472a2da69115298749bc1e781a086a",
-    "signature": "20623e98a0c93a947156a7f38256e5cbdad128339c5cb698890c0ff05dc130364ca1180d576be195a57d848745c603c3cd9d56d5f9ca6b8d49526ae2b4c90231",
-    "signatureDer": "3044022020623e98a0c93a947156a7f38256e5cbdad128339c5cb698890c0ff05dc1303602204ca1180d576be195a57d848745c603c3cd9d56d5f9ca6b8d49526ae2b4c90231"
+    "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"9nENxGNYGrWHUNLt_lzIoIaIgeSMYa_PpzQ0M27QJgA\",\"origin\":\"https://cougr.test\"}",
+    "clientDataHash": "e6186488c025b0bf482ff9f1c2f661d9eda035ac8e00f643d1df27c85cd365fe",
+    "messageHex": "eaa0b50ba841022d6923e590d437995d33b44578283e596a28141f89a6ba61e00500000001e6186488c025b0bf482ff9f1c2f661d9eda035ac8e00f643d1df27c85cd365fe",
+    "signature": "c20530e45b4981e46d32a0a2537f54413ee051cee9328e15e1098100cb5b45d5376cb6548ba73baa25320088f96373322d4ff6ec81501d3b406313f6bd959e7a",
+    "signatureDer": "3045022100c20530e45b4981e46d32a0a2537f54413ee051cee9328e15e1098100cb5b45d50220376cb6548ba73baa25320088f96373322d4ff6ec81501d3b406313f6bd959e7a"
   },
   "realRawProof": {
-    "actionHash": "acf5d240f870b0e0fc1d5a43d4336a8a60bc487caef140c5f24bdbf6314a6cbb",
-    "signature": "7cbd62f26afefea87c9332721a6c38882842a67a95bfa23614e51ed74dcf803f24f8d0d32fcafba157504631a0d6173f47fc8d6f6c9a37cfd638d0737154ac74",
-    "signatureDer": "304402207cbd62f26afefea87c9332721a6c38882842a67a95bfa23614e51ed74dcf803f022024f8d0d32fcafba157504631a0d6173f47fc8d6f6c9a37cfd638d0737154ac74"
+    "actionHash": "f6710dc463581ab58750d2edfe5cc8a0868881e48c61afcfa73434336ed02600",
+    "signature": "55bf8c51ee54731829522ff64397ea6ee2837fdee909dcbb17cf9185769476280d6365a56f51667b14623fad7311e9333cc8411e618cd28cc51acc623a0ea13b",
+    "signatureDer": "3044022055bf8c51ee54731829522ff64397ea6ee2837fdee909dcbb17cf91857694762802200d6365a56f51667b14623fad7311e9333cc8411e618cd28cc51acc623a0ea13b"
   },
   "signatureVectors": [
     {

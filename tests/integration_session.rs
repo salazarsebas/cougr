@@ -132,7 +132,7 @@ impl SessionArena {
     }
 
     /// Run fallback where the session intent has a corrupted hash, producing
-    /// `InvalidIntent` — a non-fallback error that must propagate.
+    /// `InvalidActionHash` — a non-fallback error that must propagate.
     /// Returns 99 on success (should never be reached), or panics to surface
     /// the error to the caller.
     pub fn run_fallback_bad_hash(
@@ -155,7 +155,7 @@ impl SessionArena {
             session.next_nonce,
             env.ledger().timestamp().saturating_add(1_000),
         );
-        // Corrupt the hash — this produces `InvalidIntent`, not a fallback error.
+        // Corrupt the hash — this produces `InvalidActionHash`, not a fallback error.
         session_intent.action_hash = BytesN::from_array(&env, &[0x00u8; 32]);
 
         let direct_intent = SignedIntent::direct(
@@ -165,7 +165,7 @@ impl SessionArena {
             ReplayProtection::next_account_nonce(&env, &owner),
             env.ledger().timestamp().saturating_add(1_000),
         );
-        // This must return Err(InvalidIntent); we panic so the test catches the
+        // This must return Err(InvalidActionHash); we panic so the test catches the
         // contract error rather than a return value.
         SessionManager::fallback_execute(&env, &session_intent, &direct_intent)
             .expect("MUST_NOT_REACH");
@@ -392,7 +392,7 @@ fn execute_intent_routes_session_through_kernel() {
 }
 
 #[test]
-fn execute_intent_with_tampered_hash_returns_invalid_intent() {
+fn execute_intent_with_tampered_hash_returns_invalid_action_hash() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(SessionArena, ());
@@ -415,7 +415,7 @@ fn execute_intent_with_tampered_hash_returns_invalid_intent() {
         intent.action_hash = soroban_sdk::BytesN::from_array(&env, &[0xffu8; 32]);
 
         let err = SessionManager::execute_intent(&env, &intent).unwrap_err();
-        assert_eq!(err, AccountError::InvalidIntent);
+        assert_eq!(err, AccountError::InvalidActionHash);
     });
 }
 
@@ -740,12 +740,12 @@ fn fallback_execute_propagates_non_fallback_error_without_trying_direct() {
         mock.key.key_id
     });
 
-    // run_fallback_bad_hash corrupts the session intent hash → InvalidIntent.
+    // run_fallback_bad_hash corrupts the session intent hash → InvalidActionHash.
     // The contract method panics on the `expect("MUST_NOT_REACH")`, which the
     // Soroban test env surfaces as an Err from the client call.
     let result = client.try_run_fallback_bad_hash(&owner, &key_id, &Symbol::new(&env, "tap"));
     assert!(
         result.is_err(),
-        "InvalidIntent must propagate as an error, not fall through to direct auth"
+        "InvalidActionHash must propagate as an error, not fall through to direct auth"
     );
 }

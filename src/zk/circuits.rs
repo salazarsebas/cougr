@@ -1,7 +1,10 @@
 use soroban_sdk::{BytesN, Env};
 
 use super::error::ZKError;
-use super::traits::{bytes32_to_scalar, i32_to_scalar, u32_to_scalar, GameCircuit};
+use super::traits::{
+    bytes32_to_scalar, bytes32_to_scalar_reduced, field_i32_to_scalar, field_u32_to_scalar,
+    GameCircuit,
+};
 use super::types::{Groth16Proof, Scalar, VerificationKey};
 
 /// Movement verification circuit interface.
@@ -65,14 +68,27 @@ impl MovementCircuit {
         to_x: i32,
         to_y: i32,
     ) -> Result<bool, ZKError> {
-        let public_inputs = alloc::vec![
-            i32_to_scalar(env, from_x),
-            i32_to_scalar(env, from_y),
-            i32_to_scalar(env, to_x),
-            i32_to_scalar(env, to_y),
-            u32_to_scalar(env, self.max_distance),
-        ];
+        let public_inputs =
+            Self::encode_public_inputs(env, from_x, from_y, to_x, to_y, self.max_distance);
         self.verify_with_inputs(env, proof, &public_inputs)
+    }
+
+    /// Encode the public inputs in the frozen `[from_x, from_y, to_x, to_y, max_distance]` order.
+    fn encode_public_inputs(
+        env: &Env,
+        from_x: i32,
+        from_y: i32,
+        to_x: i32,
+        to_y: i32,
+        max_distance: u32,
+    ) -> alloc::vec::Vec<Scalar> {
+        alloc::vec![
+            field_i32_to_scalar(env, from_x),
+            field_i32_to_scalar(env, from_y),
+            field_i32_to_scalar(env, to_x),
+            field_i32_to_scalar(env, to_y),
+            field_u32_to_scalar(env, max_distance),
+        ]
     }
 }
 
@@ -109,9 +125,9 @@ impl CombatCircuit {
         damage_result: u32,
     ) -> Result<bool, ZKError> {
         let public_inputs = alloc::vec![
-            bytes32_to_scalar(attacker_commitment),
-            bytes32_to_scalar(defender_commitment),
-            u32_to_scalar(env, damage_result),
+            bytes32_to_scalar_reduced(env, attacker_commitment),
+            bytes32_to_scalar_reduced(env, defender_commitment),
+            field_u32_to_scalar(env, damage_result),
         ];
         self.verify_with_inputs(env, proof, &public_inputs)
     }
@@ -149,8 +165,8 @@ impl InventoryCircuit {
         item_id: u32,
     ) -> Result<bool, ZKError> {
         let public_inputs = alloc::vec![
-            bytes32_to_scalar(inventory_root),
-            u32_to_scalar(env, item_id),
+            bytes32_to_scalar_reduced(env, inventory_root),
+            field_u32_to_scalar(env, item_id),
         ];
         self.verify_with_inputs(env, proof, &public_inputs)
     }
@@ -187,9 +203,9 @@ impl TurnSequenceCircuit {
         action_count: u32,
     ) -> Result<bool, ZKError> {
         let public_inputs = alloc::vec![
-            bytes32_to_scalar(initial_state),
-            bytes32_to_scalar(final_state),
-            u32_to_scalar(env, action_count),
+            bytes32_to_scalar_reduced(env, initial_state),
+            bytes32_to_scalar_reduced(env, final_state),
+            field_u32_to_scalar(env, action_count),
         ];
         self.verify_with_inputs(env, proof, &public_inputs)
     }
@@ -203,7 +219,8 @@ impl TurnSequenceCircuit {
 /// ```no_run
 /// use cougr_core::zk::{G1Point, G2Point};
 /// use cougr_core::zk::experimental::{
-///     bytes32_to_scalar, u32_to_scalar, CustomCircuit, GameCircuit, Groth16Proof, VerificationKey,
+///     bytes32_to_scalar_reduced, field_u32_to_scalar, CustomCircuit, GameCircuit, Groth16Proof,
+///     VerificationKey,
 /// };
 /// use soroban_sdk::{BytesN, Env, Vec};
 ///
@@ -222,7 +239,7 @@ impl TurnSequenceCircuit {
 ///     ic,
 /// };
 /// let root = BytesN::from_array(&env, &[9u8; 32]);
-/// let inputs = vec![u32_to_scalar(&env, 42), bytes32_to_scalar(&root)];
+/// let inputs = vec![field_u32_to_scalar(&env, 42), bytes32_to_scalar_reduced(&env, &root)];
 /// let circuit = CustomCircuit::new(vk, inputs);
 /// let proof = Groth16Proof { a: g1.clone(), b: circuit.verification_key().beta.clone(), c: g1 };
 /// let _valid = circuit.verify_with_inputs(&env, &proof, circuit.public_inputs())?;
@@ -277,19 +294,19 @@ impl CustomCircuitBuilder {
         self
     }
 
-    /// Add a u32 value as a scalar.
+    /// Add a u32 value as a canonical big-endian scalar.
     pub fn add_u32(mut self, env: &Env, val: u32) -> Self {
-        self.inputs.push(u32_to_scalar(env, val));
+        self.inputs.push(field_u32_to_scalar(env, val));
         self
     }
 
-    /// Add an i32 value as a scalar.
+    /// Add an i32 value as a canonical big-endian scalar.
     pub fn add_i32(mut self, env: &Env, val: i32) -> Self {
-        self.inputs.push(i32_to_scalar(env, val));
+        self.inputs.push(field_i32_to_scalar(env, val));
         self
     }
 
-    /// Add a BytesN<32> as a scalar.
+    /// Add a BytesN<32> that is already a canonical Fr element.
     pub fn add_bytes32(mut self, val: &BytesN<32>) -> Self {
         self.inputs.push(bytes32_to_scalar(val));
         self
@@ -306,6 +323,7 @@ impl CustomCircuitBuilder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::groth16::validate_groth16_contract;
     use super::super::traits;
     use super::*;
     use soroban_sdk::{BytesN, Env, Vec};
@@ -338,6 +356,33 @@ mod tests {
         let vk = make_vk(&env, 6); // 5 public inputs + 1
         let circuit = MovementCircuit::new(vk, 10);
         assert_eq!(circuit.max_distance, 10);
+    }
+
+    #[test]
+    fn movement_circuit_encodes_negative_coordinates_and_max_distance_canonically() {
+        let env = Env::default();
+        let inputs = MovementCircuit::encode_public_inputs(&env, -1, -32, 5, 4, 100);
+
+        assert_eq!(inputs[0].bytes, traits::field_i32_to_scalar(&env, -1).bytes);
+        assert_eq!(
+            inputs[1].bytes,
+            traits::field_i32_to_scalar(&env, -32).bytes
+        );
+        assert_eq!(inputs[2].bytes, traits::field_u32_to_scalar(&env, 5).bytes);
+        assert_eq!(
+            inputs[4].bytes,
+            traits::field_u32_to_scalar(&env, 100).bytes
+        );
+
+        // Big-endian placement keeps small magnitudes in the trailing bytes;
+        // negative values are r - |val| and start with the modulus' high byte.
+        assert_eq!(inputs[2].bytes.to_array()[0], 0);
+        assert_eq!(inputs[4].bytes.to_array()[0], 0);
+        assert_eq!(inputs[0].bytes.to_array()[0], traits::FR_MODULUS_BE[0]);
+        assert_eq!(inputs[1].bytes.to_array()[0], traits::FR_MODULUS_BE[0]);
+
+        let vk = make_vk(&env, 6);
+        assert_eq!(validate_groth16_contract(&vk, &inputs), Ok(()));
     }
 
     #[test]

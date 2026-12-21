@@ -37,7 +37,8 @@ The account subsystem is now organized around:
 
 | Field | Encoding |
 | --- | --- |
-| Domain tag | The 15 ASCII bytes `cougr.intent.v1`, with no terminator. |
+| Domain tag | The 15 ASCII bytes `cougr.intent.v2`, with no terminator. |
+| Network ID | `env.ledger().network_id()` as 32 raw bytes (SHA-256 of the network passphrase). |
 | Account | `SignedIntent.account` as `SCVal` XDR (`SCV_ADDRESS`). |
 | Contract | `env.current_contract_address()` as `SCVal` XDR (`SCV_ADDRESS`). |
 | `nonce` | 8-byte unsigned integer, big-endian. |
@@ -50,9 +51,26 @@ The account subsystem is now organized around:
 
 Use binary XDR, including the `SCVal` discriminant for each address and symbol.
 Symbol XDR includes a 4-byte big-endian length, the symbol's ASCII bytes, and
-zero padding to a 4-byte boundary. The proof and network ID are outside the hash input.
+zero padding to a 4-byte boundary. The proof is outside the hash input.
 The Beta Rust `SignedIntent` constructors and `recompute_hash` use the active
-contract context to resolve the contract address.
+contract context to resolve the contract address and the ledger network ID.
+
+### Network binding and the `cougr.intent.v2` domain tag
+
+The hash binds the Stellar network ID, so an intent signed on one network cannot
+be replayed on another network that derives the same contract address from the
+same deployer and salt. Identical intent fields produce different `action_hash`
+values on Testnet, Futurenet and Mainnet.
+
+The domain tag changed from `cougr.intent.v1` to `cougr.intent.v2` in a breaking
+change. Signatures produced for `v1` intents no longer verify: recompute and
+re-sign outstanding intents. The new tag also means no `v1` preimage can be
+crafted to collide with a `v2` preimage.
+
+`hash_intent_for_network` hashes an intent against an explicit network ID for
+off-chain harnesses and cross-network tests. The kernel recomputes the hash with
+`env.ledger().network_id()` and returns `AccountError::InvalidActionHash` (54)
+when the stored `action_hash` does not match.
 
 ## Replay Protection
 

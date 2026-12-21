@@ -39,4 +39,7 @@ pub enum AccountError {
     WebAuthnChallengeMismatch = 51,
     WebAuthnTypeMismatch = 52,
     UserPresenceRequired = 53,
+    /// The intent's stored `action_hash` does not match the hash recomputed for this
+    /// account, contract and ledger network id.
+    InvalidActionHash = 54,
 }
