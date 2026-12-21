@@ -22,6 +22,8 @@ pub enum CougrError {
     ResourceNotFound = 6,
     /// Storage operation failed
     StorageError = 7,
+    /// The world's encoded size exceeds the caller-supplied byte limit
+    WorldTooLarge = 8,
     /// A `SimpleWorld` view does not match the `StorageWorld` baseline it is
     /// being written back to
     StaleWorldView = 9,
