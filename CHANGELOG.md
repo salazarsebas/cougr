@@ -46,6 +46,11 @@
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
   `1..=max_guardians` before persisting account configuration.
+- **Beta account storage layout.** `RecoverableAccount` now persists the
+  current owner under the `rcv_owner` key, keyed by the immutable account
+  identity. `owner(&Env)` returns that owner and falls back to the account
+  identity when the key is absent, preserving reads for accounts created
+  before this key existed.
 
 ### Added
 
