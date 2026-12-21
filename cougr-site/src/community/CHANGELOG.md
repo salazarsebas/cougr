@@ -11,6 +11,7 @@
   The signature is unchanged, but every root differs from one computed with the
   old encoding: recompute stored roots and update any off-chain prover to the
   layout documented on the function.
+- **Breaking for Beta accounts users.** `IntentProof` now carries `authenticator_data` and `client_data_json`, and `IntentProof::secp256r1` now takes `env: &Env`. Update struct literals and call sites accordingly.
 - **Breaking for `zk::experimental` BLS12-381 users.**
   `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
   of raw G2 public keys, so same-message aggregation can no longer be forged
@@ -40,10 +41,25 @@
   statements downstream; add a `WorldTooLarge` arm (or a wildcard) when
   upgrading.
 
+- **WebAuthn passkey assertion verification in `cougr_core::accounts`** - `IntentProofKind::WebAuthn`, `IntentProof::webauthn`, on-chain WebAuthn assertion checks in `Secp256r1PasskeySigner`, and new `AccountError` variants (`WebAuthnInputTooLarge`, `InvalidWebAuthnData`, `WebAuthnChallengeMismatch`, `WebAuthnTypeMismatch`, `UserPresenceRequired`).
 - **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
   `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
   verifying a proof), `bls12_381_hash_message`, and the distinct
   `BLS12_381_SIG_DST` and `BLS12_381_POP_DST` domain separation tags.
+
+- **Opt-in change tracking for scheduled systems in `cougr_core`** - new public
+  API so systems can ask which components were added, modified or removed
+  during the current run: `GameApp::enable_change_tracking`,
+  `GameApp::change_tracker`, `SimpleScheduler::enable_change_tracking`,
+  `SimpleScheduler::change_tracker`, and `SystemContext::change_tracker`,
+  plus the tracked mutation methods `SystemContext::spawn_entity`,
+  `SystemContext::add_component`, `SystemContext::add_component_with_storage`,
+  `SystemContext::remove_component`, and `SystemContext::despawn_entity`.
+  Tracking is disabled by default and adds no tracker state or work when off.
+  Changes from `CommandQueue` and the context mutation methods are recorded, and
+  one tracker spans all stages of a full run. Raw `SimpleWorld` access outside
+  the context cannot be tracked. See the tick boundary in
+  [ECS Core](../reference/ECS_CORE.md#change-tracking).
 
 - **Fallible systems in `cougr_core`** - new public API so a system can
   return a typed error instead of panicking: `SystemError`,
@@ -81,6 +97,23 @@
   and compiles generated projects when template sources change
 
 ### Fixed
+
+- **`zk::merkle::SparseMerkleTree`** - leaves only committed to the value and the
+  slot came from the key's first two bytes, so two keys sharing those bytes
+  silently overwrote each other and a proof for one verified for the other. A leaf
+  is now `SHA256(0x00 || key || value)`, `insert` returns the new
+  `ZKError::KeyCollision` (code 30) when the slot holds a different key, `get`
+  returns the stored value (it used to return the leaf hash) only for the exact
+  key, and the new `SparseMerkleTree::verify_entry` checks a proof against a
+  specific key and value. **Roots change for every non-empty tree**, so
+  recompute any stored root. `PoseidonSparseMerkleTree` gets the same collision
+  check and binds the key with `H(H(key_hi, key_lo), value)`, which also changes
+  its roots
+- **`examples/treasure_hunt`** - the fog-of-war key held the cell index
+  big-endian, so every cell landed in sparse-tree slot 0 and the fog root only
+  told "nothing explored" from "something explored". Keys are now little-endian,
+  one slot per cell, which also avoids `KeyCollision` once the example moves to a
+  `cougr-core` release with the fix above
 
 - **Hidden-info CLI template** - authenticate the dealer and player, freeze the
   deck root at initialization, and accept only one verified deal per seat.
