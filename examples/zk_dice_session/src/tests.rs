@@ -23,6 +23,17 @@ fn setup(
     (client, seed, proof)
 }
 
+fn open_session(
+    client: &ZkDiceSessionClient<'_>,
+    env: &Env,
+    owner: &Address,
+    max_rolls: u32,
+    expires_in: u64,
+) -> ActiveSession {
+    let delegate = Address::generate(env);
+    client.open_session(owner, &delegate, &max_rolls, &expires_in)
+}
+
 // ─── Definition-of-done test 1 ───────────────────────────────────────────────
 // "Rolls succeed inside an active session."
 
@@ -36,7 +47,7 @@ fn roll_succeeds_inside_active_session() {
     let owner = Address::generate(harness.env());
 
     // open_session – the single wallet prompt per session
-    let session = client.open_session(&owner, &5, &10_000);
+    let session = open_session(&client, harness.env(), &owner, 5, 10_000);
 
     // roll – no wallet prompt, session key authorizes
     let ok = client.roll(&owner, &session.key_id, &6, &5, &proof);
@@ -81,7 +92,7 @@ fn roll_fails_after_session_expiry() {
     let owner = Address::generate(harness.env());
 
     // open_session with a short window (50 seconds)
-    let session = client.open_session(&owner, &5, &50);
+    let session = open_session(&client, harness.env(), &owner, 5, 50);
 
     // advance the ledger past the expiry
     harness.env().ledger().with_mut(|li| {
@@ -105,7 +116,7 @@ fn roll_returns_false_for_invalid_proof() {
     let (client, _, proof) = setup(&harness);
 
     let owner = Address::generate(harness.env());
-    let session = client.open_session(&owner, &5, &10_000);
+    let session = open_session(&client, harness.env(), &owner, 5, 10_000);
 
     // roll_result = 7 is out of range for a 6-sided die → verify_dice_roll returns false
     let ok = client.roll(&owner, &session.key_id, &7, &5, &proof);
@@ -125,7 +136,7 @@ fn roll_fails_when_session_budget_exhausted() {
     let owner = Address::generate(harness.env());
 
     // open_session with budget = 1
-    let session = client.open_session(&owner, &1, &10_000);
+    let session = open_session(&client, harness.env(), &owner, 1, 10_000);
 
     // consume the single allowed operation (may return true or false – doesn't matter)
     let _ = client.roll(&owner, &session.key_id, &6, &5, &proof);
@@ -150,8 +161,8 @@ fn independent_sessions_for_multiple_players() {
     let p1 = Address::generate(harness.env());
     let p2 = Address::generate(harness.env());
 
-    let s1 = client.open_session(&p1, &3, &10_000);
-    let s2 = client.open_session(&p2, &3, &10_000);
+    let s1 = open_session(&client, harness.env(), &p1, 3, 10_000);
+    let s2 = open_session(&client, harness.env(), &p2, 3, 10_000);
 
     // pipeline fixture: roll=6, nonce=5
     assert!(client.roll(&p1, &s1.key_id, &6, &5, &proof));
