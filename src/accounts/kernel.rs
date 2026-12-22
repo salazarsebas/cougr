@@ -143,7 +143,7 @@ impl AccountKernel {
 
     fn ensure_hash(&self, env: &Env, intent: &SignedIntent) -> Result<(), AccountError> {
         if intent.recompute_hash(env) != intent.action_hash {
-            return Err(AccountError::InvalidIntent);
+            return Err(AccountError::InvalidActionHash);
         }
         Ok(())
     }
@@ -165,8 +165,9 @@ mod tests {
     use crate::accounts::storage::SessionStorage;
     use crate::accounts::types::{GameAction, SessionKey, SessionScope};
     use soroban_sdk::{
-        contract, contractimpl, symbol_short, testutils::Address as _, vec, Address, Bytes, BytesN,
-        Env,
+        contract, contractimpl, symbol_short,
+        testutils::{Address as _, Ledger as _},
+        vec, Address, Bytes, BytesN, Env,
     };
 
     #[contract]
@@ -378,6 +379,51 @@ mod tests {
                     },
                 )
                 .unwrap();
+        });
+    }
+
+    #[test]
+    fn test_intent_signed_for_another_network_is_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register(TestContract, ());
+        let owner = Address::generate(&env);
+        let network_a = BytesN::from_array(&env, &[1u8; 32]);
+        let network_b = BytesN::from_array(&env, &[2u8; 32]);
+
+        let intent = env.as_contract(&contract_id, || {
+            env.ledger()
+                .with_mut(|ledger| ledger.network_id = network_a.to_array());
+            SignedIntent::direct(&env, owner.clone(), make_action(&env, "move"), 0, 99999)
+        });
+
+        env.as_contract(&contract_id, || {
+            env.ledger()
+                .with_mut(|ledger| ledger.network_id = network_b.to_array());
+            let kernel = AccountKernel::new(owner.clone());
+            assert_eq!(
+                kernel.authorize(&env, &intent),
+                Err(AccountError::InvalidActionHash)
+            );
+        });
+    }
+
+    #[test]
+    fn test_intent_signed_for_the_current_network_is_accepted() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register(TestContract, ());
+        let owner = Address::generate(&env);
+        let network = BytesN::from_array(&env, &[3u8; 32]);
+
+        env.as_contract(&contract_id, || {
+            env.ledger()
+                .with_mut(|ledger| ledger.network_id = network.to_array());
+            let intent =
+                SignedIntent::direct(&env, owner.clone(), make_action(&env, "move"), 0, 99999);
+            let kernel = AccountKernel::new(owner.clone());
+            let result = kernel.authorize(&env, &intent).unwrap();
+            assert_eq!(result.method, AuthMethod::Direct);
         });
     }
 }

@@ -16,7 +16,7 @@ use soroban_sdk::{contracttype, BytesN, Env};
 use super::error::ZKError;
 use super::merkle::tree::MerkleTree;
 use super::traits::{
-    bytes32_to_scalar, field_i32_to_scalar, field_u32_to_scalar, u32_to_scalar, u64_to_scalar,
+    bytes32_to_scalar_reduced, field_i32_to_scalar, field_u32_to_scalar, field_u64_to_scalar,
     GameCircuit,
 };
 use super::types::{Groth16Proof, Scalar, VerificationKey};
@@ -116,9 +116,9 @@ impl FogOfWarCircuit {
         let _ = apply_fog_of_war_transition(snapshot, transition)?;
 
         let public_inputs = Vec::from([
-            bytes32_to_scalar(&snapshot.map_root),
-            bytes32_to_scalar(&transition.prior_explored_root),
-            bytes32_to_scalar(&transition.next_explored_root),
+            bytes32_to_scalar_reduced(env, &snapshot.map_root),
+            bytes32_to_scalar_reduced(env, &transition.prior_explored_root),
+            bytes32_to_scalar_reduced(env, &transition.next_explored_root),
             field_i32_to_scalar(env, snapshot.origin_x),
             field_i32_to_scalar(env, snapshot.origin_y),
             field_i32_to_scalar(env, transition.tile_x),
@@ -259,16 +259,27 @@ impl StateChannelCircuit {
         }
 
         let _ = apply_state_channel_transition(channel, transition)?;
-        let public_inputs = Vec::from([
-            bytes32_to_scalar(&channel.channel_id),
-            bytes32_to_scalar(&channel.participants_root),
-            bytes32_to_scalar(&transition.prior_state_root),
-            bytes32_to_scalar(&transition.next_state_root),
-            u64_to_scalar(env, transition.round),
-            u64_to_scalar(env, transition.submitted_at),
-        ]);
+        let public_inputs = Self::encode_public_inputs(env, channel, transition);
 
         self.verify_with_inputs(env, proof, &public_inputs)
+    }
+
+    /// Encode the frozen
+    /// `[channel_id, participants_root, prior_state_root, next_state_root, round, submitted_at]`
+    /// public-input order.
+    fn encode_public_inputs(
+        env: &Env,
+        channel: &ZkStateChannel,
+        transition: &StateChannelTransition,
+    ) -> Vec<Scalar> {
+        Vec::from([
+            bytes32_to_scalar_reduced(env, &channel.channel_id),
+            bytes32_to_scalar_reduced(env, &channel.participants_root),
+            bytes32_to_scalar_reduced(env, &transition.prior_state_root),
+            bytes32_to_scalar_reduced(env, &transition.next_state_root),
+            field_u64_to_scalar(env, transition.round),
+            field_u64_to_scalar(env, transition.submitted_at),
+        ])
     }
 }
 
@@ -352,20 +363,27 @@ impl RecursiveProofCircuit {
             return Err(ZKError::InvalidProofComposition);
         }
 
-        let public_inputs: [Scalar; 4] = [
-            bytes32_to_scalar(&layout.initial_state_root),
-            bytes32_to_scalar(&layout.final_state_root),
-            bytes32_to_scalar(&layout.accumulator_root),
-            u32_to_scalar(env, layout.proof_count),
-        ];
+        let public_inputs = Self::encode_public_inputs(env, layout);
 
         self.verify_with_inputs(env, proof, &public_inputs)
+    }
+
+    /// Encode the frozen
+    /// `[initial_state_root, final_state_root, accumulator_root, proof_count]` public-input order.
+    fn encode_public_inputs(env: &Env, layout: &RecursiveProofLayout) -> [Scalar; 4] {
+        [
+            bytes32_to_scalar_reduced(env, &layout.initial_state_root),
+            bytes32_to_scalar_reduced(env, &layout.final_state_root),
+            bytes32_to_scalar_reduced(env, &layout.accumulator_root),
+            field_u32_to_scalar(env, layout.proof_count),
+        ]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zk::groth16::validate_groth16_contract;
     use crate::zk::types::{G1Point, G2Point};
 
     fn make_vk(env: &Env, ic_count: u32) -> VerificationKey {
@@ -544,5 +562,86 @@ mod tests {
 
         let result = circuit.verify_composition(&env, &make_proof(&env), &layout);
         assert_eq!(result, Err(ZKError::InvalidProofComposition));
+    }
+
+    #[test]
+    fn state_channel_circuit_encodes_round_and_timestamp_canonically() {
+        let env = Env::default();
+        let channel = ZkStateChannel {
+            channel_id: BytesN::from_array(&env, &[0xFFu8; 32]),
+            participants_root: BytesN::from_array(&env, &[0x31u8; 32]),
+            state_root: BytesN::from_array(&env, &[3u8; 32]),
+            round: 48,
+            dispute_deadline: 1_700_000_100,
+            closed: false,
+        };
+        let transition = StateChannelTransition {
+            prior_state_root: channel.state_root.clone(),
+            next_state_root: BytesN::from_array(&env, &[4u8; 32]),
+            round: 49,
+            submitted_at: 1_700_000_050,
+        };
+
+        let inputs = StateChannelCircuit::encode_public_inputs(&env, &channel, &transition);
+        assert_eq!(
+            inputs.get(4).unwrap().bytes,
+            field_u64_to_scalar(&env, 49).bytes
+        );
+        assert_eq!(
+            inputs.get(5).unwrap().bytes,
+            field_u64_to_scalar(&env, 1_700_000_050).bytes
+        );
+
+        let vk = make_vk(&env, 7);
+        assert_eq!(validate_groth16_contract(&vk, &inputs), Ok(()));
+    }
+
+    #[test]
+    fn recursive_proof_circuit_encodes_proof_count_canonically() {
+        let env = Env::default();
+        let layout = RecursiveProofLayout {
+            initial_state_root: BytesN::from_array(&env, &[0xFFu8; 32]),
+            final_state_root: BytesN::from_array(&env, &[0x40u8; 32]),
+            accumulator_root: BytesN::from_array(&env, &[3u8; 32]),
+            proof_count: 50,
+        };
+
+        let inputs = RecursiveProofCircuit::encode_public_inputs(&env, &layout);
+        assert_eq!(inputs[3].bytes, field_u32_to_scalar(&env, 50).bytes);
+
+        let vk = make_vk(&env, 5);
+        assert_eq!(validate_groth16_contract(&vk, &inputs), Ok(()));
+    }
+
+    #[test]
+    fn fog_of_war_circuit_reduces_digest_roots_below_the_modulus() {
+        let env = Env::default();
+        let snapshot = FogOfWarSnapshot {
+            map_root: BytesN::from_array(&env, &[0xFFu8; 32]),
+            explored_root: BytesN::from_array(&env, &[0x31u8; 32]),
+            origin_x: -1,
+            origin_y: i32::MIN,
+            visibility_radius: 3,
+        };
+        let transition = FogOfWarTransition {
+            prior_explored_root: snapshot.explored_root.clone(),
+            next_explored_root: BytesN::from_array(&env, &[0xABu8; 32]),
+            tile_x: 1,
+            tile_y: 2,
+        };
+
+        let inputs = Vec::from([
+            bytes32_to_scalar_reduced(&env, &snapshot.map_root),
+            bytes32_to_scalar_reduced(&env, &transition.prior_explored_root),
+            bytes32_to_scalar_reduced(&env, &transition.next_explored_root),
+            field_i32_to_scalar(&env, snapshot.origin_x),
+            field_i32_to_scalar(&env, snapshot.origin_y),
+            field_i32_to_scalar(&env, transition.tile_x),
+            field_i32_to_scalar(&env, transition.tile_y),
+            field_u32_to_scalar(&env, snapshot.visibility_radius),
+        ]);
+
+        let vk = make_vk(&env, 9);
+        assert_eq!(validate_groth16_contract(&vk, &inputs), Ok(()));
     }
 }

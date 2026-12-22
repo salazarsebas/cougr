@@ -5,6 +5,61 @@
 ### Changed
 
 - **`cougr_core::SimpleWorld::spawn_entity`** now stops at `MAX_ENTITY_ID` so the upper half of the `u32` id space can hold deferred `CommandQueue` handles. This only affects worlds that assign more than 2.1 billion entity ids.
+- **Breaking for Beta accounts users.** The `SignedIntent` action hash now uses
+  the `cougr.intent.v2` domain separator and binds
+  `env.ledger().network_id()` directly after it, so an intent signed on one
+  network cannot be replayed on another network that derives the same contract
+  address, including between Stellar Mainnet, Testnet and Futurenet. Use
+  `hash_intent_for_network` to hash against an explicit network id from tests or
+  off-chain harnesses. This is a breaking change in the hash format:
+  `cougr.intent.v2` is incompatible with `cougr.intent.v1`, so outstanding
+  intents must be recomputed and re-signed. The preimage layout is documented on
+  [`hash_intent_for_network`](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
+  `AccountKernel` returns the new `AccountError::InvalidActionHash` (54) instead
+  of `InvalidIntent` (41) when a recomputed hash does not match the stored one.
+  (#571)
+- **Breaking for `zk::experimental` scalar-encoding users.** `u32_to_scalar`,
+  `i32_to_scalar`, `u64_to_scalar` and the new `field_u64_to_scalar` now encode
+  canonical big-endian BN254 Fr bytes, matching Circom, snarkjs and the host's
+  `Scalar` decoding, instead of little-endian bytes in the first four or eight
+  positions. The legacy helpers delegate to the canonical `field_*`
+  implementations, so every integer public input a circuit emits is canonical.
+  Negative integers use the Circom-compatible signed field encoding (`r - |v|`),
+  and `field_i32_to_scalar` encodes `i32::MIN` as `r - 2^31` instead of
+  overflowing. `try_bytes32_to_scalar` rejects values greater than or equal to
+  the modulus with `ZKError::InvalidScalar`, while `bytes32_to_scalar_reduced`
+  performs an explicit modulo-`r` reduction for SHA-256 digests, so roots above
+  the modulus no longer fail `validate_groth16_contract`. The circuit adapters
+  in `zk::circuits` and `zk::advanced` use the canonical helpers. (#570)
+- **Breaking for `examples/blind_auction` users.** `AuctionConfig` adds the
+  `admin`, `commit_deadline`, and `reveal_deadline` fields, which changes its
+  stored layout. `init_auction` now takes those values, requires admin auth,
+  validates the deadlines, and refuses re-initialization. A new `commit_bid`
+  entrypoint stores a bidder-bound binding in persistent storage before the
+  commit deadline, and `reveal_bid` now requires bidder auth, checks the
+  binding and phase window, and allows only one reveal per bidder.
+- **Breaking for `StorageWorld` users.** Persistent storage is now isolated by
+  contract-chosen namespace symbols. The default `cougr` namespace preserves
+  the existing metadata, entity, and component keys. `WorldMetadata` no longer
+  stores the full entity ID list; entity IDs are stored in fixed-size buckets
+  and read with `entity_ids_page`. Existing metadata using the previous layout
+  returns `CougrError::StorageLayoutMismatch`; migrate or clear it before
+  upgrading. `load_metadata` now returns `Result`, and `despawn_entity` takes
+  `&Env` so it can update the bounded index.
+- `DelayedExecutionPolicy` now limits pending operations to 32 by default.
+  Use `with_max_pending` to configure the limit and `prune_expired` to reclaim
+  expired entries in batches. Scheduling extends storage TTLs. Both execution
+  paths clear the stored payload. Use `execute_ready_payload` to verify the
+  action and retrieve the original bytes. `StandardsError` adds `QueueFull`
+  (81) and `OperationActionMismatch` (82).
+- **Breaking for `zk::experimental::hash_state_root` users.** The state root
+  now hashes `0x02 || count_be32 || for each blob: len_be32 || blob` instead of
+  the plain concatenation of blobs, so it commits to blob boundaries, count, and
+  order (`[ab, c]` and `[a, bc]` no longer collide, nor do `[a]` and `[a, ""]`).
+  The signature is unchanged, but every root differs from one computed with the
+  old encoding: recompute stored roots and update any off-chain prover to the
+  layout documented on the function.
+- **Breaking for Beta accounts users.** `IntentProof` now carries `authenticator_data` and `client_data_json`, and `IntentProof::secp256r1` now takes `env: &Env`. Update struct literals and call sites accordingly.
 - **Breaking for `zk::experimental` BLS12-381 users.**
   `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
   of raw G2 public keys, so same-message aggregation can no longer be forged
@@ -12,6 +67,12 @@
   possession with `PopVerifiedKey::verify`. The previous behaviour is kept as
   `bls12_381_verify_aggregated_same_msg_unchecked`, for keys whose proofs were
   already checked.
+- **Breaking for the experimental ZK verification helpers.**
+  `verify_proofs_with` and `verify_proofs_system` now require a `binding_index`
+  identifying the public input equal to the entity ID. Successful statements
+  are consumed once per verification key and public-input vector using a
+  persistent contract-storage nullifier; circuits must expose the entity ID as
+  a public input. Update callers and circuits before upgrading.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
@@ -23,10 +84,62 @@
 ### Added
 
 - **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
+- **Explicit BN254 Fr conversion helpers in `zk::experimental`.**
+  `field_u64_to_scalar` encodes a `u64` canonically, `try_bytes32_to_scalar`
+  rejects values at or above the modulus with `ZKError::InvalidScalar` for
+  security-sensitive identifiers, and `bytes32_to_scalar_reduced` documents the
+  modulo-`r` reduction (and its `x`/`x + r` aliasing) for SHA-256 digests.
+  (#570)
+
+- **Account storage lifetime management in `cougr_core::accounts`** -
+  persistent replay nonces and session-key lists now have their TTL refreshed
+  on successful reads and writes. The account-specific policy extends an entry
+  once fewer than 30 days remain, back to 120 days, so active accounts keep
+  their replay and session state without a TTL write on every access. TTL is
+  not an authorization or session-expiry boundary; session expiry still uses
+  `SessionScope.expires_at`. See
+  [Account Kernel](../reference/ACCOUNT_KERNEL.md#storage-lifetime).
+
+- **Namespaced `StorageWorld` with a bounded entity index in `cougr_core`** -
+  new public API so a contract can hold several worlds and large worlds stay
+  within per-entry size and write limits: `StorageWorld::load_metadata_with_namespace`,
+  `StorageWorld::from_simple_world_with_namespace`, and the paged accessor
+  `StorageWorld::entity_ids_page`, plus the new error variant
+  `CougrError::StorageLayoutMismatch` (code 10) returned when metadata written
+  by the previous layout is found. Namespaces must be constants chosen by the
+  contract author, never caller input.
+
+- **`SimpleWorld` size guard for instance storage** -
+  `SimpleWorld::encoded_size` returns the world's XDR-encoded size, and
+  `SimpleWorld::try_save_to_instance` and `SorobanGame::try_save_world` save
+  only when that size is within a caller-supplied byte limit, returning the
+  new `CougrError::WorldTooLarge` variant (code 8) otherwise. The unchecked
+  `save_to_instance` and `save_world` are unchanged. `docs/PERFORMANCE.md`
+  documents how to choose the limit from network settings, measured growth
+  for one, three, and five components per entity, and when to move to
+  `StorageWorld`. `CougrError` gaining a variant breaks exhaustive `match`
+  statements downstream; add a `WorldTooLarge` arm (or a wildcard) when
+  upgrading.
+
+- **WebAuthn passkey assertion verification in `cougr_core::accounts`** - `IntentProofKind::WebAuthn`, `IntentProof::webauthn`, on-chain WebAuthn assertion checks in `Secp256r1PasskeySigner`, and new `AccountError` variants (`WebAuthnInputTooLarge`, `InvalidWebAuthnData`, `WebAuthnChallengeMismatch`, `WebAuthnTypeMismatch`, `UserPresenceRequired`).
 - **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
   `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
   verifying a proof), `bls12_381_hash_message`, and the distinct
   `BLS12_381_SIG_DST` and `BLS12_381_POP_DST` domain separation tags.
+
+- **Opt-in change tracking for scheduled systems in `cougr_core`** - new public
+  API so systems can ask which components were added, modified or removed
+  during the current run: `GameApp::enable_change_tracking`,
+  `GameApp::change_tracker`, `SimpleScheduler::enable_change_tracking`,
+  `SimpleScheduler::change_tracker`, and `SystemContext::change_tracker`,
+  plus the tracked mutation methods `SystemContext::spawn_entity`,
+  `SystemContext::add_component`, `SystemContext::add_component_with_storage`,
+  `SystemContext::remove_component`, and `SystemContext::despawn_entity`.
+  Tracking is disabled by default and adds no tracker state or work when off.
+  Changes from `CommandQueue` and the context mutation methods are recorded, and
+  one tracker spans all stages of a full run. Raw `SimpleWorld` access outside
+  the context cannot be tracked. See the tick boundary in
+  [ECS Core](../reference/ECS_CORE.md#change-tracking).
 
 - **Fallible systems in `cougr_core`** - new public API so a system can
   return a typed error instead of panicking: `SystemError`,
@@ -64,6 +177,36 @@
   and compiles generated projects when template sources change
 
 ### Fixed
+
+- **`StorageWorld` views answer index-backed queries and can be written
+  back** - `StorageWorld::to_simple_world` now builds the view through
+  `add_component_with_storage`, so `get_entities_with_component` and the
+  other index-backed queries find loaded entities; views are table-only.
+  The new `StorageWorld::apply_simple_world` writes a view's component
+  adds, updates, removals, despawns, and spawns back through the existing
+  `StorageWorld` methods, and returns the new `CougrError::StaleWorldView`
+  (code 9) for a view that is stale or was not built from this world. An
+  entity missing from the view is despawned, including one whose last
+  component was removed in the view. `to_simple_world` now takes
+  `&mut self` to record the view's baseline, and `CougrError` gaining a
+  variant breaks exhaustive `match` statements downstream; add a
+  `StaleWorldView` arm (or a wildcard) when upgrading.
+- **`zk::merkle::SparseMerkleTree`** - leaves only committed to the value and the
+  slot came from the key's first two bytes, so two keys sharing those bytes
+  silently overwrote each other and a proof for one verified for the other. A leaf
+  is now `SHA256(0x00 || key || value)`, `insert` returns the new
+  `ZKError::KeyCollision` (code 30) when the slot holds a different key, `get`
+  returns the stored value (it used to return the leaf hash) only for the exact
+  key, and the new `SparseMerkleTree::verify_entry` checks a proof against a
+  specific key and value. **Roots change for every non-empty tree**, so
+  recompute any stored root. `PoseidonSparseMerkleTree` gets the same collision
+  check and binds the key with `H(H(key_hi, key_lo), value)`, which also changes
+  its roots
+- **`examples/treasure_hunt`** - the fog-of-war key held the cell index
+  big-endian, so every cell landed in sparse-tree slot 0 and the fog root only
+  told "nothing explored" from "something explored". Keys are now little-endian,
+  one slot per cell, which also avoids `KeyCollision` once the example moves to a
+  `cougr-core` release with the fix above
 
 - **Hidden-info CLI template** - authenticate the dealer and player, freeze the
   deck root at initialization, and accept only one verified deal per seat.

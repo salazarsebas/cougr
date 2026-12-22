@@ -1,0 +1,8 @@
+/target/
+/.thruput/
+/node_modules/
+/dist/
+
+# Built RV32 artifacts, wherever a build writes them.
+*.elf
+*.rv32a

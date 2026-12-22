@@ -34,4 +34,12 @@ pub enum AccountError {
     SessionKeyIdCollision = 46,
     InvalidRecoveryConfig = 47,
     GuardianThresholdWouldBeViolated = 48,
+    WebAuthnInputTooLarge = 49,
+    InvalidWebAuthnData = 50,
+    WebAuthnChallengeMismatch = 51,
+    WebAuthnTypeMismatch = 52,
+    UserPresenceRequired = 53,
+    /// The intent's stored `action_hash` does not match the hash recomputed for this
+    /// account, contract and ledger network id.
+    InvalidActionHash = 54,
 }

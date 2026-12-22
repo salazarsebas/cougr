@@ -1,6 +1,7 @@
 use soroban_sdk::{Address, BytesN, Env, Symbol, Vec};
 
 use super::error::AccountError;
+use super::ttl::extend_account_ttl;
 use super::types::SessionKey;
 
 /// Symbol used as the storage key prefix for session keys.
@@ -56,6 +57,7 @@ impl SessionStorage {
         new_keys.push_back(key.clone());
         let storage_key = Self::storage_key(env, account);
         env.storage().persistent().set(&storage_key, &new_keys);
+        extend_account_ttl(env, &storage_key);
     }
 
     /// Load a specific session key by ID.
@@ -74,10 +76,13 @@ impl SessionStorage {
     /// Load all session keys for an account.
     pub fn load_all(env: &Env, account: &Address) -> Vec<SessionKey> {
         let storage_key = Self::storage_key(env, account);
-        env.storage()
-            .persistent()
-            .get(&storage_key)
-            .unwrap_or_else(|| Vec::new(env))
+        match env.storage().persistent().get(&storage_key) {
+            Some(keys) => {
+                extend_account_ttl(env, &storage_key);
+                keys
+            }
+            None => Vec::new(env),
+        }
     }
 
     /// Remove a session key by ID. Returns true if found and removed.
@@ -102,6 +107,7 @@ impl SessionStorage {
                 env.storage().persistent().remove(&storage_key);
             } else {
                 env.storage().persistent().set(&storage_key, &new_keys);
+                extend_account_ttl(env, &storage_key);
             }
         }
         found
@@ -135,6 +141,7 @@ impl SessionStorage {
 
         let storage_key = Self::storage_key(env, account);
         env.storage().persistent().set(&storage_key, &new_keys);
+        extend_account_ttl(env, &storage_key);
         Ok(())
     }
 
@@ -168,6 +175,7 @@ impl SessionStorage {
         let updated = updated.ok_or(AccountError::SessionRevoked)?;
         let storage_key = Self::storage_key(env, account);
         env.storage().persistent().set(&storage_key, &new_keys);
+        extend_account_ttl(env, &storage_key);
         Ok(updated)
     }
 
@@ -200,6 +208,7 @@ impl SessionStorage {
         let updated = updated.ok_or(AccountError::SessionRevoked)?;
         let storage_key = Self::storage_key(env, account);
         env.storage().persistent().set(&storage_key, &new_keys);
+        extend_account_ttl(env, &storage_key);
         Ok(updated)
     }
 
@@ -227,6 +236,7 @@ impl SessionStorage {
                 env.storage().persistent().remove(&storage_key);
             } else {
                 env.storage().persistent().set(&storage_key, &new_keys);
+                extend_account_ttl(env, &storage_key);
             }
         }
 
@@ -257,8 +267,13 @@ impl SessionStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::{contract, contractimpl, symbol_short, testutils::Address as _, vec, Env};
+    use soroban_sdk::{
+        contract, contractimpl, symbol_short,
+        testutils::{storage::Persistent, Address as _, Ledger as _},
+        vec, Env,
+    };
 
+    use crate::accounts::ttl::{ACCOUNT_TTL_EXTEND_TO, ACCOUNT_TTL_THRESHOLD};
     use crate::accounts::types::SessionScope;
 
     // Dummy contract to provide a contract context for storage tests
@@ -280,6 +295,17 @@ mod tests {
             operations_used: 0,
             next_nonce: 0,
         }
+    }
+
+    fn expected_ttl(env: &Env) -> u32 {
+        ACCOUNT_TTL_EXTEND_TO.min(env.storage().max_ttl())
+    }
+
+    fn test_env() -> Env {
+        let env = Env::default();
+        env.ledger().set_min_persistent_entry_ttl(16);
+        env.ledger().set_max_entry_ttl(ACCOUNT_TTL_EXTEND_TO);
+        env
     }
 
     #[test]
@@ -432,6 +458,102 @@ mod tests {
 
             let loaded = SessionStorage::load(&env, &addr, &key.key_id).unwrap();
             assert_eq!(loaded.operations_used, 42);
+        });
+    }
+
+    #[test]
+    fn store_extends_ttl_on_write() {
+        let env = test_env();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let storage_key = SessionStorage::storage_key(&env, &addr);
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 1, 99999));
+
+            assert_eq!(
+                env.storage().persistent().get_ttl(&storage_key),
+                expected_ttl(&env)
+            );
+        });
+    }
+
+    #[test]
+    fn load_all_extends_ttl_on_read() {
+        let env = test_env();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let storage_key = SessionStorage::storage_key(&env, &addr);
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 1, 99999));
+
+            let advance = expected_ttl(&env) - ACCOUNT_TTL_THRESHOLD + 1;
+            env.ledger()
+                .set_sequence_number(env.ledger().sequence() + advance);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&storage_key),
+                ACCOUNT_TTL_THRESHOLD - 1
+            );
+
+            assert_eq!(SessionStorage::load_all(&env, &addr).len(), 1);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&storage_key),
+                expected_ttl(&env)
+            );
+        });
+    }
+
+    #[test]
+    fn load_all_does_not_extend_absent_key() {
+        let env = test_env();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let storage_key = SessionStorage::storage_key(&env, &addr);
+
+            // Extending an absent key would fail in the host.
+            assert!(SessionStorage::load_all(&env, &addr).is_empty());
+            assert!(!env.storage().persistent().has(&storage_key));
+        });
+    }
+
+    #[test]
+    fn remove_last_session_removes_key_without_extending() {
+        let env = test_env();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let storage_key = SessionStorage::storage_key(&env, &addr);
+            let key = make_session_key(&env, 1, 99999);
+            SessionStorage::store(&env, &addr, &key);
+            assert!(env.storage().persistent().has(&storage_key));
+
+            assert!(SessionStorage::remove(&env, &addr, &key.key_id));
+            assert!(!env.storage().persistent().has(&storage_key));
+        });
+    }
+
+    #[test]
+    fn session_access_extends_lifetime_beyond_original_ttl() {
+        let env = test_env();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let storage_key = SessionStorage::storage_key(&env, &addr);
+            let stored = vec![&env, make_session_key(&env, 1, 99999)];
+            env.storage().persistent().set(&storage_key, &stored);
+            let original_ttl = env.storage().persistent().get_ttl(&storage_key);
+
+            assert_eq!(SessionStorage::load_all(&env, &addr).len(), 1);
+            env.ledger()
+                .set_sequence_number(env.ledger().sequence() + original_ttl + 1);
+
+            assert_eq!(SessionStorage::load_all(&env, &addr).len(), 1);
+            assert!(env.storage().persistent().has(&storage_key));
         });
     }
 }
