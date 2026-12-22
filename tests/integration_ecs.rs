@@ -2,9 +2,8 @@
 //!
 //! Tests full game-loop patterns: spawn -> add components -> run systems -> query -> verify.
 
-use cougr_core::scheduler::{ScheduleStage, SimpleScheduler};
-use cougr_core::simple_world::MAX_ENTITY_ID;
 use cougr_core::scheduler::{ScheduleStage, SimpleScheduler, SystemConfig};
+use cougr_core::simple_world::MAX_ENTITY_ID;
 use cougr_core::{
     query::SimpleQueryCache, CommandQueue, ComponentStorage, GameApp, Plugin, SimpleWorld,
 };
@@ -512,6 +511,9 @@ fn test_context_system_spawns_and_populates_via_commands() {
     );
     assert!(bullet <= MAX_ENTITY_ID);
     assert_eq!(world.next_entity_id(), 2);
+}
+
+#[test]
 fn test_fallible_system_error_reaches_game_app_run() {
     use cougr_core::app::SystemError;
     use cougr_core::ScheduleError;
