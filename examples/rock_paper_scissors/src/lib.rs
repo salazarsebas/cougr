@@ -120,7 +120,32 @@ pub struct RockPaperScissorsContract;
 
 #[contractimpl]
 impl RockPaperScissorsContract {
+    /// Starts a match between `player_a` and `player_b`.
+    ///
+    /// Both players authorize the call, and `best_of` has to be an odd count
+    /// of rounds of at least one, so a single round cannot decide a "best of
+    /// two" and `check_match_winner` always needs a real majority. The
+    /// contract holds a single match slot, so a new match may only start once
+    /// the stored one has reached [`Phase::Resolved`]; overwriting a match in
+    /// progress would wipe the commitments and score the players already made.
     pub fn new_match(env: Env, player_a: Address, player_b: Address, best_of: u32) {
+        if player_a == player_b {
+            panic!("Players must be distinct");
+        }
+
+        player_a.require_auth();
+        player_b.require_auth();
+
+        if best_of == 0 || best_of.is_multiple_of(2) {
+            panic!("best_of must be odd and at least 1");
+        }
+
+        if let Some(previous) = env.storage().instance().get::<_, GameState>(&GAME_KEY) {
+            if previous.match_state.phase != Phase::Resolved {
+                panic!("Match already in progress");
+            }
+        }
+
         let game = GameState {
             player_a,
             player_b,

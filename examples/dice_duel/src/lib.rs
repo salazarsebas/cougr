@@ -11,6 +11,7 @@ use soroban_sdk::{
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct DuelConfig {
+    pub admin: Address,
     pub sides: u32,
     pub seed_commitment: BytesN<32>,
 }
@@ -29,9 +30,19 @@ pub struct DiceDuel;
 
 #[contractimpl]
 impl DiceDuel {
-    pub fn init_duel(env: Env, sides: u32, seed_commitment: BytesN<32>) -> DuelConfig {
+    pub fn init_duel(
+        env: Env,
+        admin: Address,
+        sides: u32,
+        seed_commitment: BytesN<32>,
+    ) -> DuelConfig {
+        admin.require_auth();
+        if env.storage().instance().has(&duel_key(&env)) {
+            panic!("duel already initialized");
+        }
         let _spec = fair_dice(&env, sides, &seed_commitment).expect("valid duel");
         let config = DuelConfig {
+            admin,
             sides,
             seed_commitment,
         };
@@ -46,6 +57,13 @@ impl DiceDuel {
         nonce: u32,
         proof: Groth16Proof,
     ) -> bool {
+        player.require_auth();
+        if env.storage().instance().has(&roll_key(&env, &player)) {
+            panic!("player already rolled");
+        }
+        if env.storage().instance().has(&nonce_key(&env, nonce)) {
+            panic!("nonce already used");
+        }
         let config: DuelConfig = env
             .storage()
             .instance()
@@ -64,6 +82,7 @@ impl DiceDuel {
             env.storage()
                 .instance()
                 .set(&roll_key(&env, &player), &record);
+            env.storage().instance().set(&nonce_key(&env, nonce), &true);
         }
         ok
     }
@@ -82,6 +101,10 @@ fn duel_key(_env: &Env) -> Symbol {
 
 fn roll_key(_env: &Env, player: &Address) -> (Symbol, Address) {
     (symbol_short!("roll"), player.clone())
+}
+
+fn nonce_key(_env: &Env, nonce: u32) -> (Symbol, u32) {
+    (symbol_short!("nonce"), nonce)
 }
 
 #[cfg(test)]

@@ -21,6 +21,8 @@ fn collect_rs_files(root: &Path, out: &mut Vec<PathBuf>) {
 fn source_tree_has_no_deprecated_attributes() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let src_dir = manifest_dir.join("src");
+    let allowed_path = Path::new("src").join("accounts").join("degradation.rs");
+    let allowed_attribute = r#"#[deprecated(note = "the session argument is ignored; use SessionManager::fallback_execute")]"#;
     let mut files = Vec::new();
     collect_rs_files(&src_dir, &mut files);
 
@@ -28,7 +30,13 @@ fn source_tree_has_no_deprecated_attributes() {
         .into_iter()
         .filter_map(|path| {
             let contents = fs::read_to_string(&path).expect("read_to_string failed");
-            if contents.contains("#[deprecated") {
+            let deprecated_count = contents.matches("#[deprecated").count();
+            let allowed_count = if path.ends_with(&allowed_path) {
+                contents.matches(allowed_attribute).count()
+            } else {
+                0
+            };
+            if deprecated_count != allowed_count {
                 Some(
                     path.strip_prefix(&manifest_dir)
                         .unwrap_or(&path)

@@ -9,8 +9,8 @@ use cougr_core::session::{SessionManager, RENEWAL_HINT_SECONDS};
 use cougr_core::test::MockSession;
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
-    testutils::{Address as _, Ledger as _},
-    Address, Bytes, BytesN, Env, Symbol,
+    testutils::{Address as _, AuthorizedFunction, Ledger as _, MockAuth, MockAuthInvoke},
+    Address, Bytes, BytesN, Env, IntoVal, Symbol,
 };
 /// Thin contract used as the invocation frame for all session tests.
 ///
@@ -171,6 +171,50 @@ impl SessionArena {
             .expect("MUST_NOT_REACH");
         99
     }
+
+    pub fn run_session_action(
+        env: Env,
+        owner: Address,
+        session_key_id: BytesN<32>,
+        action_name: Symbol,
+    ) -> Result<u32, AccountError> {
+        let session =
+            SessionStorage::load(&env, &owner, &session_key_id).expect("session must exist");
+        let intent = SignedIntent::session(
+            &env,
+            owner,
+            &session_key_id,
+            GameAction {
+                system_name: action_name,
+                data: Bytes::new(&env),
+            },
+            session.next_nonce,
+            env.ledger().timestamp().saturating_add(1_000),
+        );
+        SessionManager::execute_intent(&env, &intent).map(|result| result.method as u32)
+    }
+
+    pub fn run_session_manager_action(
+        env: Env,
+        owner: Address,
+        session_key_id: BytesN<32>,
+        action_name: Symbol,
+        intent_expires_at: u64,
+    ) -> Result<u32, AccountError> {
+        let session = SessionStorage::load(&env, &owner, &session_key_id)
+            .ok_or(AccountError::SessionRevoked)?;
+        SessionManager::execute_action(
+            &env,
+            &owner,
+            &session,
+            GameAction {
+                system_name: action_name,
+                data: Bytes::new(&env),
+            },
+            intent_expires_at,
+        )
+        .map(|result| result.method as u32)
+    }
 }
 
 fn make_action(env: &Env, name: &str) -> GameAction {
@@ -201,24 +245,89 @@ fn session_manager_execute_action_consumes_budget() {
     env.mock_all_auths();
     let contract_id = env.register(SessionArena, ());
     let owner = Address::generate(&env);
+    let client = SessionArenaClient::new(&env, &contract_id);
 
-    env.as_contract(&contract_id, || {
+    let key_id = env.as_contract(&contract_id, || {
         let mock = MockSession::approve(&env, &owner, &["tap"], 2, 10_000);
-        let action = make_action(&env, "tap");
-        let result = SessionManager::execute_action(
-            &env,
-            &owner,
-            &mock.key,
-            action.clone(),
-            env.ledger().timestamp() + 1000,
-        )
-        .unwrap();
-        assert_eq!(result.method, AuthMethod::Session);
-        assert_eq!(result.remaining_operations, 1);
-
-        let status = SessionManager::status(&env, &owner, mock.key_id()).unwrap();
-        assert_eq!(status.remaining_operations, 1);
+        mock.key.key_id
     });
+    let result = client
+        .try_run_session_manager_action(
+            &owner,
+            &key_id,
+            &symbol_short!("tap"),
+            &(env.ledger().timestamp() + 1_000),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(result, AuthMethod::Session as u32);
+    let status = env.as_contract(&contract_id, || {
+        SessionManager::status(&env, &owner, &key_id).unwrap()
+    });
+    assert_eq!(status.remaining_operations, 1);
+}
+
+#[test]
+fn session_manager_execute_action_requires_delegate_auth() {
+    let env = Env::default();
+    let contract_id = env.register(SessionArena, ());
+    let owner = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    let other = Address::generate(&env);
+    let client = SessionArenaClient::new(&env, &contract_id);
+    let key_id = BytesN::from_array(&env, &[0x30; 32]);
+    let intent_expires_at = 1_000;
+
+    let (nonce, action_hash) = env.as_contract(&contract_id, || {
+        let session = cougr_core::accounts::SessionKey {
+            key_id: key_id.clone(),
+            delegate,
+            scope: cougr_core::accounts::SessionScope {
+                allowed_actions: soroban_sdk::vec![&env, symbol_short!("tap")],
+                max_operations: 3,
+                expires_at: 10_000,
+            },
+            created_at: 0,
+            operations_used: 0,
+            next_nonce: 0,
+        };
+        SessionStorage::store(&env, &owner, &session);
+        let intent = SignedIntent::session(
+            &env,
+            owner.clone(),
+            &key_id,
+            make_action(&env, "tap"),
+            session.next_nonce,
+            intent_expires_at,
+        );
+        (session.next_nonce, intent.action_hash)
+    });
+    let auth_invoke = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "run_session_manager_action",
+        args: (&owner, &key_id, nonce, &action_hash).into_val(&env),
+        sub_invokes: &[],
+    };
+
+    for unauthorized in [&other, &owner] {
+        env.mock_auths(&[MockAuth {
+            address: unauthorized,
+            invoke: &auth_invoke,
+        }]);
+        assert!(client
+            .try_run_session_manager_action(
+                &owner,
+                &key_id,
+                &symbol_short!("tap"),
+                &intent_expires_at,
+            )
+            .is_err());
+        let unchanged = env.as_contract(&contract_id, || {
+            SessionStorage::load(&env, &owner, &key_id).unwrap()
+        });
+        assert_eq!(unchanged.operations_used, 0);
+        assert_eq!(unchanged.next_nonce, 0);
+    }
 }
 
 #[test]
@@ -256,17 +365,18 @@ fn session_execute_fails_when_expired() {
     let contract_id = env.register(SessionArena, ());
     let owner = Address::generate(&env);
 
-    env.as_contract(&contract_id, || {
+    let key_id = env.as_contract(&contract_id, || {
         let mock = MockSession::approve(&env, &owner, &["tap"], 5, 50);
         env.ledger().with_mut(|li| {
             li.timestamp = 10_000;
         });
-
-        let action = make_action(&env, "tap");
-        let err =
-            SessionManager::execute_action(&env, &owner, &mock.key, action, 20_000).unwrap_err();
-        assert_eq!(err, AccountError::SessionExpired);
+        mock.key.key_id
     });
+    let client = SessionArenaClient::new(&env, &contract_id);
+    assert_eq!(
+        client.try_run_session_manager_action(&owner, &key_id, &symbol_short!("tap"), &20_000,),
+        Err(Ok(AccountError::SessionExpired))
+    );
 }
 
 #[test]
@@ -276,19 +386,20 @@ fn session_execute_fails_when_intent_expired() {
     let contract_id = env.register(SessionArena, ());
     let owner = Address::generate(&env);
 
-    env.as_contract(&contract_id, || {
+    let key_id = env.as_contract(&contract_id, || {
         let mock = MockSession::approve(&env, &owner, &["tap"], 5, 10_000);
-        let action = make_action(&env, "tap");
-        let err = SessionManager::execute_action(
-            &env,
-            &owner,
-            &mock.key,
-            action,
-            env.ledger().timestamp().saturating_sub(1),
-        )
-        .unwrap_err();
-        assert_eq!(err, AccountError::IntentExpired);
+        mock.key.key_id
     });
+    let client = SessionArenaClient::new(&env, &contract_id);
+    assert_eq!(
+        client.try_run_session_manager_action(
+            &owner,
+            &key_id,
+            &symbol_short!("tap"),
+            &env.ledger().timestamp().saturating_sub(1),
+        ),
+        Err(Ok(AccountError::IntentExpired))
+    );
 }
 
 #[test]
@@ -339,9 +450,11 @@ fn approve_with_builder_creates_active_session() {
     let owner = Address::generate(&env);
 
     env.as_contract(&contract_id, || {
+        let delegate = Address::generate(&env);
         // approve_with_builder is what MockSession::approve delegates to, so we
         // call it directly here to give it its own named test.
         let builder = cougr_core::accounts::SessionBuilder::new(&env)
+            .delegate(delegate.clone())
             .allow_action(symbol_short!("tap"))
             .max_operations(3)
             .expires_in(5_000);
@@ -357,6 +470,181 @@ fn approve_with_builder_creates_active_session() {
         assert_eq!(status.remaining_operations, 3);
         assert_eq!(key.operations_used, 0);
         assert_eq!(key.next_nonce, 0);
+        assert_eq!(key.delegate, delegate);
+    });
+}
+
+#[test]
+fn session_intent_requires_delegate_auth_and_consumes_only_after_success() {
+    let env = Env::default();
+    let contract_id = env.register(SessionArena, ());
+    let owner = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    let other = Address::generate(&env);
+    let key_id = BytesN::from_array(&env, &[0x31; 32]);
+    let client = SessionArenaClient::new(&env, &contract_id);
+
+    let (nonce, action_hash) = env.as_contract(&contract_id, || {
+        let session = cougr_core::accounts::SessionKey {
+            key_id: key_id.clone(),
+            delegate: delegate.clone(),
+            scope: cougr_core::accounts::SessionScope {
+                allowed_actions: soroban_sdk::vec![&env, symbol_short!("tap")],
+                max_operations: 3,
+                expires_at: 10_000,
+            },
+            created_at: 0,
+            operations_used: 0,
+            next_nonce: 0,
+        };
+        SessionStorage::store(&env, &owner, &session);
+        let intent = SignedIntent::session(
+            &env,
+            owner.clone(),
+            &key_id,
+            make_action(&env, "tap"),
+            session.next_nonce,
+            1_000,
+        );
+        (session.next_nonce, intent.action_hash)
+    });
+
+    let auth_invoke = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "run_session_action",
+        args: (&owner, &key_id, nonce, &action_hash).into_val(&env),
+        sub_invokes: &[],
+    };
+
+    env.mock_auths(&[MockAuth {
+        address: &other,
+        invoke: &auth_invoke,
+    }]);
+    assert!(client
+        .try_run_session_action(&owner, &key_id, &symbol_short!("tap"))
+        .is_err());
+    let unchanged = env.as_contract(&contract_id, || {
+        SessionStorage::load(&env, &owner, &key_id).unwrap()
+    });
+    assert_eq!(unchanged.operations_used, 0);
+    assert_eq!(unchanged.next_nonce, 0);
+
+    env.mock_auths(&[MockAuth {
+        address: &owner,
+        invoke: &auth_invoke,
+    }]);
+    assert!(client
+        .try_run_session_action(&owner, &key_id, &symbol_short!("tap"))
+        .is_err());
+    let unchanged = env.as_contract(&contract_id, || {
+        SessionStorage::load(&env, &owner, &key_id).unwrap()
+    });
+    assert_eq!(unchanged.operations_used, 0);
+    assert_eq!(unchanged.next_nonce, 0);
+
+    env.mock_all_auths();
+    assert_eq!(
+        client
+            .try_run_session_action(&owner, &key_id, &symbol_short!("tap"))
+            .unwrap()
+            .unwrap(),
+        AuthMethod::Session as u32
+    );
+    let auths = env.auths();
+    let updated = env.as_contract(&contract_id, || {
+        SessionStorage::load(&env, &owner, &key_id).unwrap()
+    });
+    assert_eq!(updated.operations_used, 1);
+    assert_eq!(updated.next_nonce, 1);
+
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, delegate);
+    match &auths[0].1.function {
+        AuthorizedFunction::Contract((auth_contract, function, args)) => {
+            assert_eq!(auth_contract, &contract_id);
+            assert_eq!(function, &Symbol::new(&env, "run_session_action"));
+            assert_eq!(args, &(&owner, &key_id, nonce, &action_hash).into_val(&env));
+        }
+        _ => panic!("delegate auth must authorize a contract invocation"),
+    }
+}
+
+#[test]
+fn session_intent_accepts_explicit_delegate_auth() {
+    let env = Env::default();
+    let contract_id = env.register(SessionArena, ());
+    let owner = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    let key_id = BytesN::from_array(&env, &[0x32; 32]);
+    let client = SessionArenaClient::new(&env, &contract_id);
+
+    let action_hash = env.as_contract(&contract_id, || {
+        SessionStorage::store(
+            &env,
+            &owner,
+            &cougr_core::accounts::SessionKey {
+                key_id: key_id.clone(),
+                delegate: delegate.clone(),
+                scope: cougr_core::accounts::SessionScope {
+                    allowed_actions: soroban_sdk::vec![&env, symbol_short!("tap")],
+                    max_operations: 1,
+                    expires_at: 10_000,
+                },
+                created_at: 0,
+                operations_used: 0,
+                next_nonce: 0,
+            },
+        );
+        SignedIntent::session(
+            &env,
+            owner.clone(),
+            &key_id,
+            make_action(&env, "tap"),
+            0,
+            1_000,
+        )
+        .action_hash
+    });
+    let auth_invoke = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "run_session_action",
+        args: (&owner, &key_id, 0u64, &action_hash).into_val(&env),
+        sub_invokes: &[],
+    };
+    env.mock_auths(&[MockAuth {
+        address: &delegate,
+        invoke: &auth_invoke,
+    }]);
+
+    assert_eq!(
+        client
+            .try_run_session_action(&owner, &key_id, &symbol_short!("tap"))
+            .unwrap()
+            .unwrap(),
+        AuthMethod::Session as u32
+    );
+    let updated = env.as_contract(&contract_id, || {
+        SessionStorage::load(&env, &owner, &key_id).unwrap()
+    });
+    assert_eq!(updated.operations_used, 1);
+    assert_eq!(updated.next_nonce, 1);
+}
+
+#[test]
+fn session_builder_rejects_creation_without_delegate() {
+    let env = Env::default();
+    let contract_id = env.register(SessionArena, ());
+    let owner = Address::generate(&env);
+    env.as_contract(&contract_id, || {
+        let mut account = cougr_core::accounts::ContractAccount::new(owner);
+        let builder = cougr_core::accounts::SessionBuilder::new(&env)
+            .allow_action(symbol_short!("tap"))
+            .max_operations(3)
+            .expires_at(1_000);
+        assert_eq!(
+            builder.create(&mut account),
+            Err(AccountError::InvalidScope)
+        );
     });
 }
 
@@ -371,24 +659,18 @@ fn execute_intent_routes_session_through_kernel() {
     let contract_id = env.register(SessionArena, ());
     let owner = Address::generate(&env);
 
-    env.as_contract(&contract_id, || {
+    let key_id = env.as_contract(&contract_id, || {
         let mock = MockSession::approve(&env, &owner, &["tap"], 5, 10_000);
-        let action = make_action(&env, "tap");
-
-        // Build the intent manually the same way execute_action does internally.
-        let intent = SignedIntent::session(
-            &env,
-            owner.clone(),
-            mock.key_id(),
-            action,
-            mock.key.next_nonce,
-            env.ledger().timestamp() + 1_000,
-        );
-
-        let result = SessionManager::execute_intent(&env, &intent).unwrap();
-        assert_eq!(result.method, AuthMethod::Session);
-        assert_eq!(result.remaining_operations, 4);
+        mock.key.key_id
     });
+    let client = SessionArenaClient::new(&env, &contract_id);
+    assert_eq!(
+        client
+            .try_run_session_action(&owner, &key_id, &symbol_short!("tap"))
+            .unwrap()
+            .unwrap(),
+        AuthMethod::Session as u32
+    );
 }
 
 #[test]
@@ -575,6 +857,56 @@ fn fallback_execute_succeeds_via_session_when_session_is_valid() {
     );
 }
 
+#[test]
+fn fallback_execute_does_not_fall_back_after_delegate_auth_failure() {
+    let env = Env::default();
+    let contract_id = env.register(SessionArena, ());
+    let owner = Address::generate(&env);
+    let other = Address::generate(&env);
+    let delegate = Address::generate(&env);
+    let client = SessionArenaClient::new(&env, &contract_id);
+    let key_id = BytesN::from_array(&env, &[0x41; 32]);
+    env.as_contract(&contract_id, || {
+        SessionStorage::store(
+            &env,
+            &owner,
+            &cougr_core::accounts::SessionKey {
+                key_id: key_id.clone(),
+                delegate,
+                scope: cougr_core::accounts::SessionScope {
+                    allowed_actions: soroban_sdk::vec![&env, symbol_short!("tap")],
+                    max_operations: 5,
+                    expires_at: 10_000,
+                },
+                created_at: 0,
+                operations_used: 0,
+                next_nonce: 0,
+            },
+        );
+    });
+
+    let auth_invoke = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "run_fallback",
+        args: (&owner, &key_id, &Symbol::new(&env, "tap")).into_val(&env),
+        sub_invokes: &[],
+    };
+    for unauthorized in [&other, &owner] {
+        env.mock_auths(&[MockAuth {
+            address: unauthorized,
+            invoke: &auth_invoke,
+        }]);
+        assert!(client
+            .try_run_fallback(&owner, &key_id, &Symbol::new(&env, "tap"))
+            .is_err());
+        let unchanged = env.as_contract(&contract_id, || {
+            SessionStorage::load(&env, &owner, &key_id).unwrap()
+        });
+        assert_eq!(unchanged.operations_used, 0);
+        assert_eq!(unchanged.next_nonce, 0);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // fallback_execute — SessionExpired triggers direct fallback
 // ---------------------------------------------------------------------------
@@ -621,18 +953,14 @@ fn fallback_execute_falls_back_on_session_budget_exceeded() {
     let key_id = env.as_contract(&contract_id, || {
         // Budget of exactly 1.
         let mock = MockSession::approve(&env, &owner, &["tap"], 1, 10_000);
-        // Exhaust the single operation.
-        let action = make_action(&env, "tap");
-        SessionManager::execute_action(
-            &env,
-            &owner,
-            &mock.key,
-            action,
-            env.ledger().timestamp() + 1_000,
-        )
-        .unwrap();
         mock.key.key_id
     });
+    let _ = client.run_session_manager_action(
+        &owner,
+        &key_id,
+        &Symbol::new(&env, "tap"),
+        &(env.ledger().timestamp() + 1_000),
+    );
 
     // Budget is now 0; the next call via the contract must fall back to direct.
     let method = client.run_fallback(&owner, &key_id, &Symbol::new(&env, "tap"));

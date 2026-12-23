@@ -1,6 +1,9 @@
 use super::*;
 use cougr_core::component::ComponentTrait;
-use soroban_sdk::{testutils::Address as _, Address, BytesN, Env};
+use soroban_sdk::{
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    Address, BytesN, Env, IntoVal,
+};
 
 fn setup_game() -> (
     Env,
@@ -29,7 +32,8 @@ fn make_hash(env: &Env, choice: u32, salt: &BytesN<32>) -> BytesN<32> {
 
 #[test]
 fn test_new_match() {
-    let (_env, client, player_a, player_b) = setup_game();
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
 
     client.new_match(&player_a, &player_b, &3);
 
@@ -42,6 +46,92 @@ fn test_new_match() {
     assert_eq!(score.wins_b, 0);
     assert_eq!(score.draws, 0);
     assert_eq!(score.best_of, 3);
+}
+
+#[test]
+#[should_panic(expected = "Players must be distinct")]
+fn test_new_match_rejects_same_player() {
+    let (env, client, player_a, _player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_a, &3);
+}
+
+#[test]
+#[should_panic(expected = "best_of must be odd and at least 1")]
+fn test_new_match_rejects_zero_best_of() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &0);
+}
+
+#[test]
+#[should_panic(expected = "best_of must be odd and at least 1")]
+fn test_new_match_rejects_even_best_of() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &2);
+}
+
+#[test]
+#[should_panic(expected = "Match already in progress")]
+fn test_new_match_rejects_unfinished_match() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &3);
+    client.new_match(&player_a, &player_b, &3);
+}
+
+#[test]
+fn test_new_match_requires_auth_from_both_players() {
+    let (env, client, player_a, player_b) = setup_game();
+
+    // Only player_a consents to the match, so player_b's auth is missing.
+    env.mock_auths(&[MockAuth {
+        address: &player_a,
+        invoke: &MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "new_match",
+            args: (player_a.clone(), player_b.clone(), 3u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert!(client.try_new_match(&player_a, &player_b, &3).is_err());
+}
+
+#[test]
+fn test_new_match_allowed_once_previous_match_resolved() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_match(&player_a, &player_b, &1);
+
+    let salt_a = BytesN::from_array(&env, &[1u8; 32]);
+    let salt_b = BytesN::from_array(&env, &[2u8; 32]);
+    client.commit(&player_a, &make_hash(&env, 2, &salt_a)); // Scissors
+    client.commit(&player_b, &make_hash(&env, 1, &salt_b)); // Paper
+    client.reveal(&player_a, &2, &salt_a);
+    client.reveal(&player_b, &1, &salt_b);
+
+    let state = client.get_state();
+    assert_eq!(state.phase, Phase::Resolved);
+    assert_eq!(state.winner, Some(player_a.clone()));
+
+    client.new_match(&player_a, &player_b, &1);
+
+    let state = client.get_state();
+    assert_eq!(state.phase, Phase::Committing);
+    assert_eq!(state.round, 1);
+    assert_eq!(state.winner, None);
+
+    let score = client.get_score();
+    assert_eq!(score.wins_a, 0);
+    assert_eq!(score.wins_b, 0);
+    assert_eq!(score.draws, 0);
 }
 
 #[test]
@@ -349,9 +439,8 @@ fn test_component_traits() {
 
 #[test]
 fn test_all_nine_combinations() {
-    let (env, client, player_a, player_b) = setup_game();
-    env.mock_all_auths();
-
+    // A drawn round leaves the match unfinished, and a new match may not
+    // replace one in progress, so each combination gets its own match slot.
     let combinations = [
         (0, 0, 0, 0, 1), // RR -> draw
         (0, 1, 0, 1, 0), // RP -> B wins
@@ -365,6 +454,9 @@ fn test_all_nine_combinations() {
     ];
 
     for (idx, (choice_a, choice_b, exp_a, exp_b, exp_draw)) in combinations.iter().enumerate() {
+        let (env, client, player_a, player_b) = setup_game();
+        env.mock_all_auths();
+
         client.new_match(&player_a, &player_b, &1);
 
         let salt_a = BytesN::from_array(&env, &[(idx * 2) as u8; 32]);

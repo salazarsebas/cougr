@@ -294,7 +294,13 @@ mod tests {
     #[test]
     fn adds_wiring_and_refuses_a_second_write() {
         let dir = tempfile::tempdir().unwrap();
-        new::run("demo", Template::Starter, Some(dir.path())).unwrap();
+        new::run(
+            "demo",
+            Template::Starter,
+            crate::template::Target::Soroban,
+            Some(dir.path()),
+        )
+        .unwrap();
         let project = dir.path().join("demo");
         add("session-auth", Some(&project), &manifest().unwrap()).unwrap();
         let lib = fs::read_to_string(project.join("src/lib.rs")).unwrap();
@@ -306,7 +312,13 @@ mod tests {
     #[test]
     fn add_with_path_from_outside_the_project() {
         let dir = tempfile::tempdir().unwrap();
-        new::run("demo", Template::Starter, Some(dir.path())).unwrap();
+        new::run(
+            "demo",
+            Template::Starter,
+            crate::template::Target::Soroban,
+            Some(dir.path()),
+        )
+        .unwrap();
         let project = dir.path().join("demo");
         add("session-auth", Some(&project), &manifest().unwrap()).unwrap();
         assert!(project.join("src/session_auth.rs").is_file());

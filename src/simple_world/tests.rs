@@ -229,6 +229,41 @@ fn test_despawn_clears_both_maps() {
 }
 
 #[test]
+fn test_startup_marker_is_hidden_and_survives_entity_despawn() {
+    let env = Env::default();
+    let mut world = SimpleWorld::new(&env);
+    let marker_type = super::startup_marker_symbol(&env);
+
+    world.set_startup_marker(&env);
+    assert!(world.has_startup_marker(&env));
+    assert!(!world.has_component(0, &marker_type));
+    assert_eq!(world.get_component(0, &marker_type), None);
+    assert_eq!(world.component_count(&marker_type), 0);
+    assert_eq!(
+        world
+            .get_all_entities_with_component(&marker_type, &env)
+            .len(),
+        0
+    );
+    assert_eq!(crate::ecs::RuntimeWorld::entity_count(&world), 0);
+    assert_eq!(world.version(), 0);
+
+    let entity = world.spawn_entity();
+    world.add_component(entity, marker_type.clone(), Bytes::from_array(&env, &[1]));
+    assert_eq!(world.component_count(&marker_type), 1);
+    assert_eq!(
+        world
+            .get_all_entities_with_component(&marker_type, &env)
+            .get(0),
+        Some(entity)
+    );
+
+    world.despawn_entity(entity);
+    assert!(world.has_startup_marker(&env));
+    assert_eq!(world.component_count(&marker_type), 0);
+}
+
+#[test]
 fn test_add_component_replaces_existing() {
     let env = Env::default();
     let mut world = SimpleWorld::new(&env);

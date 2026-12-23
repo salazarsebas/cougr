@@ -1,7 +1,9 @@
 //! Persistent storage for social recovery data.
 //!
 //! Follows the same pattern as [`SessionStorage`](super::storage::SessionStorage),
-//! using Soroban's persistent contract storage keyed by account address.
+//! using Soroban's persistent contract storage keyed by the stable account
+//! identity. The current owner is stored separately from that identity so it
+//! can rotate without moving guardians, configuration, or requests.
 
 use soroban_sdk::{Address, Env, Symbol, Vec};
 
@@ -10,11 +12,30 @@ use super::recovery::{Guardian, RecoveryConfig, RecoveryRequest};
 const GUARDIANS_PREFIX: &str = "rcv_guard";
 const CONFIG_PREFIX: &str = "rcv_conf";
 const REQUEST_PREFIX: &str = "rcv_req";
+const OWNER_PREFIX: &str = "rcv_owner";
 
-/// Persistent storage for recovery guardians, config, and active requests.
+/// Persistent storage for recovery guardians, config, active requests, and the
+/// current owner.
+///
+/// The `account` argument is the immutable account identity. The current owner
+/// is stored under a dedicated `rcv_owner` key keyed by that identity.
 pub struct RecoveryStorage;
 
 impl RecoveryStorage {
+    // --- Current Owner ---
+
+    /// Store the current owner for a stable account identity.
+    pub fn store_owner(env: &Env, account: &Address, owner: &Address) {
+        let key = Self::owner_key(env, account);
+        env.storage().persistent().set(&key, owner);
+    }
+
+    /// Load the current owner for a stable account identity.
+    pub fn load_owner(env: &Env, account: &Address) -> Option<Address> {
+        let key = Self::owner_key(env, account);
+        env.storage().persistent().get(&key)
+    }
+
     // --- Guardians ---
 
     /// Store the full guardians list for an account (overwrites).
@@ -78,6 +99,10 @@ impl RecoveryStorage {
 
     fn request_key(env: &Env, account: &Address) -> (Symbol, Address) {
         (Symbol::new(env, REQUEST_PREFIX), account.clone())
+    }
+
+    fn owner_key(env: &Env, account: &Address) -> (Symbol, Address) {
+        (Symbol::new(env, OWNER_PREFIX), account.clone())
     }
 }
 

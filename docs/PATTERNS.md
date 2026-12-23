@@ -43,6 +43,10 @@ Recommended shape:
 
 This keeps the "contract entrypoint" thin and the gameplay loop explicit.
 
+`Startup` completion is persisted in `SimpleWorld` (as an unindexed internal marker at reserved entity ID 0, which `spawn_entity()` never returns), not in `GameApp` memory. This does not change `SimpleWorld`'s storage layout. The marker is omitted when converting to `ArchetypeWorld` or `StorageWorld`. Rebuilding `GameApp` per invocation is still the recommended shape: after a successful `Startup` stage, later invocations skip `Startup` for that same world. Completion is recorded only after `Startup` returns `Ok`; a failed startup is not recorded and will run again.
+
+Worlds saved before this behavior have no startup marker, so the first run after upgrading will execute `Startup` once more. If that one-time replay is not safe for an existing game, run a migration entrypoint before normal ticks: load the world, build a `GameApp` with no startup systems, call `run_startup()`, then save the world. That records completion without running game startup logic.
+
 ## Stage Layout
 
 Cougr's recommended schedule is:

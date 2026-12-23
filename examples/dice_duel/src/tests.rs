@@ -11,7 +11,9 @@ fn init_duel_binds_seed_commitment() {
     let client = DiceDuelClient::new(harness.env(), harness.contract_id());
     let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
 
-    let config = client.init_duel(&6, &seed);
+    let admin = Address::generate(harness.env());
+    let config = client.init_duel(&admin, &6, &seed);
+    assert_eq!(config.admin, admin);
     assert_eq!(config.sides, 6);
     assert_eq!(config.seed_commitment, seed);
 
@@ -29,7 +31,8 @@ fn submit_roll_accepts_pipeline_proof() {
     let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
     let proof = test_fixtures::pipeline_proof(harness.env(), CircuitId::FairDice);
 
-    client.init_duel(&6, &seed);
+    let admin = Address::generate(harness.env());
+    client.init_duel(&admin, &6, &seed);
     assert!(client.submit_roll(&player, &6, &5, &proof));
     let record = client.roll_record(&player);
     assert_eq!(record.roll, 6);
@@ -44,7 +47,8 @@ fn scenario_two_player_rolls() {
     let client = DiceDuelClient::new(harness.env(), harness.contract_id());
     let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
     let proof = test_fixtures::pipeline_proof(harness.env(), CircuitId::FairDice);
-    client.init_duel(&6, &seed);
+    let admin = Address::generate(harness.env());
+    client.init_duel(&admin, &6, &seed);
 
     let p1 = Address::generate(harness.env());
     let p2 = Address::generate(harness.env());
@@ -71,6 +75,82 @@ fn submit_roll_rejects_out_of_range_result() {
     let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
     let proof = test_fixtures::pipeline_proof(harness.env(), CircuitId::FairDice);
 
-    client.init_duel(&6, &seed);
+    let admin = Address::generate(harness.env());
+    client.init_duel(&admin, &6, &seed);
     assert!(!client.submit_roll(&player, &7, &5, &proof));
+}
+
+#[test]
+fn init_duel_requires_admin_auth() {
+    let env = Env::default();
+    let harness = GameHarness::new(env, DiceDuel);
+    let client = DiceDuelClient::new(harness.env(), harness.contract_id());
+    let admin = Address::generate(harness.env());
+    let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
+
+    assert!(client.try_init_duel(&admin, &6, &seed).is_err());
+}
+
+#[test]
+fn init_duel_rejects_second_call() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let harness = GameHarness::new(env, DiceDuel);
+    let client = DiceDuelClient::new(harness.env(), harness.contract_id());
+    let admin = Address::generate(harness.env());
+    let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
+
+    client.init_duel(&admin, &6, &seed);
+    assert!(client.try_init_duel(&admin, &6, &seed).is_err());
+}
+
+#[test]
+fn submit_roll_rejects_unauthenticated_call() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let harness = GameHarness::new(env, DiceDuel);
+    let client = DiceDuelClient::new(harness.env(), harness.contract_id());
+    let admin = Address::generate(harness.env());
+    let player = Address::generate(harness.env());
+    let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
+    let proof = test_fixtures::pipeline_proof(harness.env(), CircuitId::FairDice);
+
+    client.init_duel(&admin, &6, &seed);
+    harness.env().mock_auths(&[]);
+    assert!(client.try_submit_roll(&player, &6, &5, &proof).is_err());
+}
+
+#[test]
+fn submit_roll_rejects_second_roll_from_same_player() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let harness = GameHarness::new(env, DiceDuel);
+    let client = DiceDuelClient::new(harness.env(), harness.contract_id());
+    let admin = Address::generate(harness.env());
+    let player = Address::generate(harness.env());
+    let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
+    let proof = test_fixtures::pipeline_proof(harness.env(), CircuitId::FairDice);
+
+    client.init_duel(&admin, &6, &seed);
+    assert!(client.submit_roll(&player, &6, &5, &proof));
+    assert!(client.try_submit_roll(&player, &6, &6, &proof).is_err());
+    let record = client.roll_record(&player);
+    assert_eq!(record.nonce, 5);
+}
+
+#[test]
+fn submit_roll_rejects_nonce_replayed_by_second_player() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let harness = GameHarness::new(env, DiceDuel);
+    let client = DiceDuelClient::new(harness.env(), harness.contract_id());
+    let admin = Address::generate(harness.env());
+    let first = Address::generate(harness.env());
+    let second = Address::generate(harness.env());
+    let seed = test_fixtures::pipeline_public_bytes32(harness.env(), CircuitId::FairDice);
+    let proof = test_fixtures::pipeline_proof(harness.env(), CircuitId::FairDice);
+
+    client.init_duel(&admin, &6, &seed);
+    assert!(client.submit_roll(&first, &6, &5, &proof));
+    assert!(client.try_submit_roll(&second, &6, &5, &proof).is_err());
 }

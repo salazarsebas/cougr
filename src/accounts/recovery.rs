@@ -43,6 +43,11 @@ pub struct RecoveryConfig {
 }
 
 /// Trait for account types that support social recovery.
+///
+/// The account identity is immutable. The current owner can change after
+/// recovery, so owner-only integrations must authenticate the current owner
+/// returned by [`RecoverableAccount::owner`], not the immutable account
+/// identity.
 pub trait RecoveryProvider {
     /// Add a guardian to the account.
     fn add_guardian(&mut self, env: &Env, guardian: Address) -> Result<(), AccountError>;
@@ -78,6 +83,12 @@ pub trait RecoveryProvider {
 ///
 /// Guardians, config, and recovery state are stored in Soroban persistent
 /// storage via [`RecoveryStorage`], surviving across contract invocations.
+///
+/// `address` is the immutable account identity. Recovery rotates the persisted
+/// current owner, which [`RecoverableAccount::owner`] reads, while all recovery
+/// state remains keyed by `address`. Integrators must authenticate the current
+/// owner for owner-only actions such as adding or removing guardians and
+/// cancelling recovery. This type does not call `require_auth`.
 pub struct RecoverableAccount {
     address: Address,
 }
@@ -91,6 +102,7 @@ impl RecoverableAccount {
 
         RecoveryStorage::store_config(env, &address, &config);
         RecoveryStorage::store_guardians(env, &address, &Vec::new(env));
+        RecoveryStorage::store_owner(env, &address, &address);
         Ok(Self { address })
     }
 
@@ -99,9 +111,17 @@ impl RecoverableAccount {
         Self { address }
     }
 
-    /// Returns the account address.
+    /// Returns the immutable account identity.
     pub fn address(&self) -> &Address {
         &self.address
+    }
+
+    /// Returns the current persisted owner.
+    ///
+    /// Accounts created before the `rcv_owner` key existed fall back to the
+    /// immutable account identity for backward compatibility.
+    pub fn owner(&self, env: &Env) -> Address {
+        RecoveryStorage::load_owner(env, &self.address).unwrap_or_else(|| self.address.clone())
     }
 
     /// Returns the active recovery request, if any.
@@ -173,6 +193,10 @@ impl RecoveryProvider for RecoverableAccount {
         env: &Env,
         new_owner: Address,
     ) -> Result<RecoveryRequest, AccountError> {
+        if new_owner == self.owner(env) {
+            return Err(AccountError::InvalidScope);
+        }
+
         if RecoveryStorage::load_request(env, &self.address).is_some() {
             return Err(AccountError::RecoveryAlreadyActive);
         }
@@ -265,7 +289,7 @@ impl RecoveryProvider for RecoverableAccount {
 
         let new_owner = request.new_owner.clone();
         RecoveryStorage::remove_request(env, &self.address);
-        self.address = new_owner.clone();
+        RecoveryStorage::store_owner(env, &self.address, &new_owner);
         Ok(new_owner)
     }
 
@@ -407,6 +431,90 @@ mod tests {
             let request = account.initiate_recovery(&env, new_owner).unwrap();
             assert!(!request.cancelled);
             assert_eq!(request.approvals.len(), 0);
+        });
+    }
+
+    #[test]
+    fn test_initial_owner_is_creation_address() {
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let account = RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            assert_eq!(account.owner(&env), addr);
+        });
+    }
+
+    #[test]
+    fn test_owner_falls_back_to_account_identity() {
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let account = RecoverableAccount::load(addr.clone());
+            assert_eq!(account.owner(&env), addr);
+        });
+    }
+
+    #[test]
+    fn test_recovery_preserves_identity_and_supports_second_rotation() {
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let account_id = Address::generate(&env);
+        let first_owner = Address::generate(&env);
+        let second_owner = Address::generate(&env);
+        let guardian = Address::generate(&env);
+        let config = RecoveryConfig {
+            threshold: 1,
+            timelock_period: 0,
+            max_guardians: 3,
+        };
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::new(account_id.clone(), config, &env).unwrap();
+            account.add_guardian(&env, guardian.clone()).unwrap();
+            account
+                .initiate_recovery(&env, first_owner.clone())
+                .unwrap();
+            account.approve_recovery(&env, &guardian).unwrap();
+            assert_eq!(account.execute_recovery(&env).unwrap(), first_owner);
+
+            let mut account = RecoverableAccount::load(account_id.clone());
+            assert_eq!(account.address(), &account_id);
+            assert_eq!(account.owner(&env), first_owner);
+            assert_eq!(account.guardian_count(&env), 1);
+            assert_eq!(account.recovery_config(&env).threshold, 1);
+            assert!(matches!(
+                account.initiate_recovery(&env, first_owner),
+                Err(AccountError::InvalidScope)
+            ));
+
+            account
+                .initiate_recovery(&env, second_owner.clone())
+                .unwrap();
+            account.approve_recovery(&env, &guardian).unwrap();
+            assert_eq!(account.execute_recovery(&env).unwrap(), second_owner);
+
+            let account = RecoverableAccount::load(account_id);
+            assert_eq!(account.owner(&env), second_owner);
+            assert_eq!(account.guardian_count(&env), 1);
+            assert_eq!(account.recovery_config(&env).threshold, 1);
+        });
+    }
+
+    #[test]
+    fn test_initiate_recovery_rejects_current_owner() {
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            let result = account.initiate_recovery(&env, addr);
+            assert!(matches!(result, Err(AccountError::InvalidScope)));
         });
     }
 

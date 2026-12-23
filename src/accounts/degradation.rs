@@ -1,39 +1,25 @@
 //! Graceful degradation utilities for account operations.
 //!
-//! These functions attempt advanced features (session keys, batching) and
-//! automatically fall back to simpler alternatives when the account doesn't
-//! support them.
+//! These functions handle batching and legacy authorization fallback helpers.
 
-use soroban_sdk::{Env, Symbol};
+use soroban_sdk::Env;
 
 use super::batch::BatchBuilder;
 use super::error::AccountError;
 use super::traits::CougrAccount;
-use super::types::{AccountCapabilities, GameAction, SessionKey, SessionScope};
+use super::types::{AccountCapabilities, GameAction, SessionKey};
 
-/// Execute an action using a session key if available and valid,
-/// falling back to direct authorization.
+/// Deprecated unsafe session shortcut. Always requires direct account authorization.
 ///
-/// Session validity is checked locally (expiry, operation count, allowed actions)
-/// without requiring `SessionKeyProvider` trait.
+/// Use [`SessionManager::fallback_execute`](crate::session::SessionManager::fallback_execute)
+/// to authorize a session intent and fall back only for documented session errors.
+#[deprecated(note = "the session argument is ignored; use SessionManager::fallback_execute")]
 pub fn authorize_with_fallback<A: CougrAccount>(
     env: &Env,
     account: &A,
     action: &GameAction,
-    session: Option<&SessionKey>,
+    _session: Option<&SessionKey>,
 ) -> Result<(), AccountError> {
-    if let Some(key) = session {
-        if account.capabilities().has_session_keys {
-            let now = env.ledger().timestamp();
-            if now < key.scope.expires_at
-                && key.operations_used < key.scope.max_operations
-                && is_action_allowed(&key.scope, &action.system_name)
-            {
-                return Ok(());
-            }
-        }
-    }
-    // Fallback: direct authorization
     account.authorize(env, action)
 }
 
@@ -83,30 +69,42 @@ pub fn require_capability(
     }
 }
 
-/// Check if an action is allowed by a session scope.
-fn is_action_allowed(scope: &SessionScope, action: &Symbol) -> bool {
-    if scope.allowed_actions.is_empty() {
-        return true; // Empty allowed list = all actions permitted
-    }
-    for i in 0..scope.allowed_actions.len() {
-        if scope.allowed_actions.get(i).unwrap() == *action {
-            return true;
-        }
-    }
-    false
-}
-
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
-    use crate::accounts::testing::MockAccount;
-    use soroban_sdk::testutils::Ledger as _;
-    use soroban_sdk::{symbol_short, vec, Bytes, BytesN, Env};
+    use soroban_sdk::{
+        symbol_short, testutils::Address as _, vec, Address, Bytes, BytesN, Env, Symbol,
+    };
+
+    struct RejectingAccount {
+        address: Address,
+    }
+
+    impl CougrAccount for RejectingAccount {
+        fn address(&self) -> &Address {
+            &self.address
+        }
+
+        fn capabilities(&self) -> AccountCapabilities {
+            AccountCapabilities {
+                can_batch: false,
+                has_session_keys: true,
+                has_social_recovery: false,
+                has_passkey_auth: false,
+            }
+        }
+
+        fn authorize(&self, _env: &Env, _action: &GameAction) -> Result<(), AccountError> {
+            Err(AccountError::Unauthorized)
+        }
+    }
 
     fn make_session(env: &Env, expires_at: u64, max_ops: u32) -> SessionKey {
         SessionKey {
             key_id: BytesN::from_array(env, &[1u8; 32]),
-            scope: SessionScope {
+            delegate: Address::generate(env),
+            scope: crate::accounts::SessionScope {
                 allowed_actions: vec![env, symbol_short!("move"), symbol_short!("attack")],
                 max_operations: max_ops,
                 expires_at,
@@ -125,58 +123,24 @@ mod tests {
     }
 
     #[test]
-    fn test_authorize_with_session_valid() {
+    fn test_deprecated_fallback_does_not_accept_a_supplied_session() {
         let env = Env::default();
-        let account = MockAccount::new(&env);
+        let account = RejectingAccount {
+            address: Address::generate(&env),
+        };
         let session = make_session(&env, 5000, 100);
         let action = make_action(&env, "move");
 
-        let result = authorize_with_fallback(&env, &account, &action, Some(&session));
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_authorize_with_session_expired_falls_back() {
-        let env = Env::default();
-        env.ledger().with_mut(|li| {
-            li.timestamp = 6000;
-        });
-        let account = MockAccount::new(&env);
-        let session = make_session(&env, 5000, 100); // expired
-        let action = make_action(&env, "move");
-
-        // Falls back to direct auth (MockAccount always succeeds)
-        let result = authorize_with_fallback(&env, &account, &action, Some(&session));
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_authorize_with_session_ops_exhausted_falls_back() {
-        let env = Env::default();
-        let account = MockAccount::new(&env);
-        let mut session = make_session(&env, 5000, 10);
-        session.operations_used = 10; // exhausted
-
-        let action = make_action(&env, "move");
-        let result = authorize_with_fallback(&env, &account, &action, Some(&session));
-        assert!(result.is_ok()); // falls back to direct auth
-    }
-
-    #[test]
-    fn test_authorize_with_session_action_not_allowed_falls_back() {
-        let env = Env::default();
-        let account = MockAccount::new(&env);
-        let session = make_session(&env, 5000, 100);
-
-        let action = make_action(&env, "trade"); // not in allowed actions
-        let result = authorize_with_fallback(&env, &account, &action, Some(&session));
-        assert!(result.is_ok()); // falls back to direct auth
+        assert_eq!(
+            authorize_with_fallback(&env, &account, &action, Some(&session)),
+            Err(AccountError::Unauthorized)
+        );
     }
 
     #[test]
     fn test_authorize_no_session_falls_back() {
         let env = Env::default();
-        let account = MockAccount::new(&env);
+        let account = crate::accounts::testing::MockAccount::new(&env);
         let action = make_action(&env, "move");
 
         let result = authorize_with_fallback(&env, &account, &action, None);
@@ -184,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn test_authorize_no_session_keys_capability_falls_back() {
+    fn test_authorize_no_session_keys_capability_uses_direct_auth() {
         let env = Env::default();
         let caps = AccountCapabilities {
             can_batch: false,
@@ -192,11 +156,10 @@ mod tests {
             has_social_recovery: false,
             has_passkey_auth: false,
         };
-        let account = MockAccount::with_capabilities(&env, caps);
+        let account = crate::accounts::testing::MockAccount::with_capabilities(&env, caps);
         let session = make_session(&env, 5000, 100);
         let action = make_action(&env, "move");
 
-        // Has session but account doesn't support them -> falls back
         let result = authorize_with_fallback(&env, &account, &action, Some(&session));
         assert!(result.is_ok());
     }
@@ -204,7 +167,7 @@ mod tests {
     #[test]
     fn test_batch_or_sequential_empty_fails() {
         let env = Env::default();
-        let account = MockAccount::new(&env);
+        let account = crate::accounts::testing::MockAccount::new(&env);
         let result = batch_or_sequential(&env, &account, &[]);
         assert_eq!(result.unwrap_err(), AccountError::BatchEmpty);
     }
@@ -212,7 +175,7 @@ mod tests {
     #[test]
     fn test_batch_or_sequential_with_batch_support() {
         let env = Env::default();
-        let account = MockAccount::new(&env); // can_batch = true
+        let account = crate::accounts::testing::MockAccount::new(&env);
         let actions = [make_action(&env, "move"), make_action(&env, "attack")];
         let result = batch_or_sequential(&env, &account, &actions);
         assert!(result.is_ok());
@@ -227,7 +190,7 @@ mod tests {
             has_social_recovery: false,
             has_passkey_auth: false,
         };
-        let account = MockAccount::with_capabilities(&env, caps);
+        let account = crate::accounts::testing::MockAccount::with_capabilities(&env, caps);
         let actions = [make_action(&env, "move"), make_action(&env, "attack")];
         let result = batch_or_sequential(&env, &account, &actions);
         assert!(result.is_ok());
@@ -281,38 +244,5 @@ mod tests {
             has_passkey_auth: false,
         };
         assert!(require_capability(&caps, "unknown").is_ok());
-    }
-
-    #[test]
-    fn test_is_action_allowed_empty_scope() {
-        let env = Env::default();
-        let scope = SessionScope {
-            allowed_actions: vec![&env],
-            max_operations: 100,
-            expires_at: 5000,
-        };
-        assert!(is_action_allowed(&scope, &symbol_short!("anything")));
-    }
-
-    #[test]
-    fn test_is_action_allowed_matches() {
-        let env = Env::default();
-        let scope = SessionScope {
-            allowed_actions: vec![&env, symbol_short!("move")],
-            max_operations: 100,
-            expires_at: 5000,
-        };
-        assert!(is_action_allowed(&scope, &symbol_short!("move")));
-    }
-
-    #[test]
-    fn test_is_action_allowed_not_in_list() {
-        let env = Env::default();
-        let scope = SessionScope {
-            allowed_actions: vec![&env, symbol_short!("move")],
-            max_operations: 100,
-            expires_at: 5000,
-        };
-        assert!(!is_action_allowed(&scope, &symbol_short!("trade")));
     }
 }

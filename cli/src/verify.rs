@@ -10,6 +10,7 @@
 //! example gallery generator consumes via `--output`, CI uploads the
 //! resulting `verified.json` as a build artifact.
 
+use crate::auth_check::scan_example;
 use crate::check::{
     check_cargo_metadata, check_cargo_toml_description, check_example_gitignore,
     check_readme_contract_ids, indent_lines, run_git_ls_files,
@@ -67,6 +68,9 @@ pub fn run(
 
         // Per-example hygiene
         check_hygiene(&dir, &ex.name, &mut criteria);
+
+        // Contract entrypoints that write to an address without authorizing it.
+        check_address_auth(&dir, &mut criteria);
 
         // Dependencies
         check_dependencies(&dir, &mut criteria);
@@ -137,6 +141,33 @@ pub fn run(
         exit(1);
     }
     Ok(())
+}
+
+fn check_address_auth(dir: &Path, criteria: &mut Vec<Criterion>) {
+    match scan_example(dir) {
+        Ok(findings) => {
+            let detail = findings
+                .iter()
+                .map(|finding| format!("{}:{} ({})", finding.file, finding.line, finding.function))
+                .collect::<Vec<_>>();
+            criteria.push(Criterion::new(
+                "contract_entrypoint_address_auth",
+                "Contract entrypoints: authorize addresses before state writes",
+                findings.is_empty(),
+                if detail.is_empty() {
+                    None
+                } else {
+                    Some(detail.join("; "))
+                },
+            ));
+        }
+        Err(error) => criteria.push(Criterion::new(
+            "contract_entrypoint_address_auth",
+            "Contract entrypoints: authorize addresses before state writes",
+            false,
+            Some(format!("could not scan Rust source: {error}")),
+        )),
+    }
 }
 
 // ---------------------------------------------------------------------------

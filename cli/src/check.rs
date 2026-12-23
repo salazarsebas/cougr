@@ -5,6 +5,7 @@
 //! operation with no external script dependencies (shells out only for
 //! `git ls-files` and `cargo metadata`, which are required regardless).
 
+use crate::auth_check::scan_example;
 use crate::context::{example_dir, CheckContext};
 use anyhow::{Context, Result};
 use regex::Regex;
@@ -56,6 +57,14 @@ pub fn run(ctx: &CheckContext) -> Result<()> {
 
         // Check 8 - cargo metadata --no-deps
         check_cargo_metadata(&dir, &ex.name, &mut failures);
+
+        // Check 9 - warn about state writes without auth for an Address parameter.
+        for finding in scan_example(&dir)? {
+            eprintln!(
+                "WARN: unauthenticated contract state write: examples/{}/{}:{} ({})",
+                ex.name, finding.file, finding.line, finding.function
+            );
+        }
     }
 
     // Report
@@ -129,6 +138,13 @@ pub fn run_generated(project: &Path) -> Result<()> {
     let readme = fs::read_to_string(project.join("README.md"))?;
     if Regex::new(r"C[A-Z2-7]{55}").unwrap().is_match(&readme) {
         anyhow::bail!("generated project README contains a hardcoded contract ID");
+    }
+
+    for finding in scan_example(project)? {
+        eprintln!(
+            "WARN: unauthenticated contract state write: {}:{} ({})",
+            finding.file, finding.line, finding.function
+        );
     }
 
     let metadata = Command::new("cargo")

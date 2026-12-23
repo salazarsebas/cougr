@@ -40,6 +40,7 @@ pub trait SessionKeyProvider: CougrAccount {
     fn create_session(
         &mut self,
         env: &Env,
+        delegate: Address,
         scope: SessionScope,
     ) -> Result<SessionKey, AccountError>;
 
