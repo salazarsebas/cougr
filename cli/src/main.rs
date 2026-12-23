@@ -11,6 +11,7 @@
 //! - [`cougr doctor`] - validate the local development environment (Rust
 //!   toolchain, `wasm32v1-none` target, Stellar CLI).
 
+mod auth_check;
 mod check;
 mod commands;
 mod context;
@@ -50,6 +51,11 @@ enum Command {
     /// With --verified, runs the full canonical-quality checklist from
     /// EXAMPLE_STANDARD.md and produces pass/fail data suitable for the
     /// "Cougr Verified" badge in the showcase.
+    ///
+    /// Warns when a public #[contractimpl] entrypoint accepts an Address,
+    /// writes state, and does not authorize the relevant Address parameter.
+    /// Intentional cases can use `// cougr:allow-unauthenticated: <reason>` above
+    /// the function.
     Check {
         /// Explicit path to the repository root.
         #[arg(short, long)]

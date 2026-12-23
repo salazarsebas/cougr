@@ -97,6 +97,16 @@ second add reports the files that would have been written. Pieces and their
 descriptions are defined in [`pieces/pieces.toml`](pieces/pieces.toml) and are
 embedded in the CLI binary for offline use.
 
+## `cougr check`
+
+Repository checks include a warning for public `#[contractimpl]` functions that
+accept an `Address`, write state, and do not authorize the relevant address
+parameter. The check also runs as a criterion in `cougr check --verified`. For
+an intentional permissionless entrypoint, add
+`// cougr:allow-unauthenticated: <reason>` above the function or inside its
+body. The source-level heuristic and its limits are documented in
+[`EXAMPLE_STANDARD.md`](../examples/EXAMPLE_STANDARD.md#9-contract-entrypoint-authorization-check).
+
 ## Development
 
 ```bash
