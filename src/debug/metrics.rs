@@ -25,7 +25,9 @@ pub struct StorageMetrics {
 /// Collect storage metrics from the world.
 pub fn collect_metrics(world: &SimpleWorld, env: &Env) -> StorageMetrics {
     let entity_count = world.entity_components.len();
-    let total_components = world.components.len() + world.sparse_components.len();
+    let startup_marker = if world.has_startup_marker(env) { 1 } else { 0 };
+    let table_entries = world.components.len().saturating_sub(startup_marker);
+    let total_components = table_entries + world.sparse_components.len();
 
     let mut max_components: u32 = 0;
     for eid in world.entity_components.keys().iter() {
@@ -42,7 +44,7 @@ pub fn collect_metrics(world: &SimpleWorld, env: &Env) -> StorageMetrics {
     let unique_types = unique_component_types(world, env);
 
     StorageMetrics {
-        total_table_entries: world.components.len(),
+        total_table_entries: table_entries,
         total_sparse_entries: world.sparse_components.len(),
         total_entities: entity_count,
         avg_components_per_entity: avg,

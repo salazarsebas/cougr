@@ -319,6 +319,23 @@ fn test_from_simple_world() {
 }
 
 #[test]
+fn test_simple_world_startup_marker_is_not_converted() {
+    let env = Env::default();
+    let mut simple = SimpleWorld::new(&env);
+    let entity = simple.spawn_entity();
+    simple.add_component(entity, symbol_short!("pos"), Bytes::from_array(&env, &[10]));
+    simple.set_startup_marker(&env);
+
+    let archetype = ArchetypeWorld::from_simple_world(&simple, &env);
+    assert_eq!(archetype.query(&[symbol_short!("pos")], &env).len(), 1);
+    assert!(!archetype.has_component(0, &crate::simple_world::startup_marker_symbol(&env)));
+
+    let converted = archetype.to_simple_world(&env);
+    assert!(!converted.has_startup_marker(&env));
+    assert_eq!(converted.component_count(&symbol_short!("pos")), 1);
+}
+
+#[test]
 fn test_many_entities_same_archetype() {
     let env = Env::default();
     let mut world = ArchetypeWorld::new(&env);

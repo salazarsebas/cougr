@@ -68,6 +68,23 @@ fn test_spawn_entity() {
 }
 
 #[test]
+fn test_simple_world_startup_marker_is_not_converted() {
+    let env = Env::default();
+    let mut simple = SimpleWorld::new(&env);
+    let entity = simple.spawn_entity();
+    simple.add_component(entity, symbol_short!("pos"), Bytes::from_array(&env, &[10]));
+    simple.set_startup_marker(&env);
+
+    let mut storage = StorageWorld::from_simple_world(&simple, &env);
+    assert_eq!(storage.entity_count(), 1);
+
+    let converted = storage.to_simple_world(&env);
+    assert!(!converted.has_startup_marker(&env));
+    assert_eq!(converted.component_count(&symbol_short!("pos")), 1);
+    assert_eq!(crate::ecs::RuntimeWorld::entity_count(&converted), 1);
+}
+
+#[test]
 fn test_add_and_get_component() {
     let env = Env::default();
     let contract_id = env.register(TestContract, ());

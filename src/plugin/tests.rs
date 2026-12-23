@@ -148,6 +148,66 @@ fn test_startup_system_runs_once() {
 }
 
 #[test]
+fn test_startup_completion_persists_across_save_reload() {
+    #[soroban_sdk::contract]
+    struct Dummy;
+    let env = Env::default();
+    let contract_id = env.register(Dummy, ());
+    env.as_contract(&contract_id, || {
+        let mut app = GameApp::new(&env);
+        app.add_startup_system("startup", test_system_fn);
+        app.run(&env).unwrap();
+
+        let world = app.into_world();
+        let key = symbol_short!("WORLD");
+        world.save_to_instance(&env, &key);
+        let loaded = SimpleWorld::load_from_instance(&env, &key);
+
+        let mut app2 = GameApp::with_world(loaded);
+        app2.add_startup_system("startup", test_system_fn);
+        app2.run(&env).unwrap();
+
+        assert_eq!(app2.world().component_count(&symbol_short!("marker")), 1);
+    });
+}
+
+#[test]
+fn test_startup_failure_does_not_record_completion() {
+    struct FailStartup;
+    impl crate::system::FallibleSystem for FailStartup {
+        fn run(
+            &mut self,
+            context: &mut crate::system::SystemContext<'_, '_, '_>,
+        ) -> Result<(), crate::system::SystemError> {
+            let entity = context.world_mut().spawn_entity();
+            let data = Bytes::from_array(context.env(), &[0xEE]);
+            context
+                .world_mut()
+                .add_component(entity, symbol_short!("marker"), data);
+            Err(crate::system::SystemError::new(7))
+        }
+    }
+
+    let env = Env::default();
+    let mut app = GameApp::new(&env);
+    app.add_fallible_system_in_stage(ScheduleStage::Startup, "startup_fail", FailStartup);
+
+    let err = app.run_startup(&env).unwrap_err();
+    assert!(matches!(
+        err,
+        ScheduleError::SystemFailed { system, code: 7 } if system == "startup_fail"
+    ));
+    assert_eq!(app.world().component_count(&symbol_short!("marker")), 1);
+    assert!(!app.world().has_startup_marker(&env));
+
+    let mut app2 = GameApp::with_world(app.into_world());
+    app2.add_startup_system("startup", test_system_fn);
+    app2.run(&env).unwrap();
+
+    assert_eq!(app2.world().component_count(&symbol_short!("marker")), 2);
+}
+
+#[test]
 fn test_add_plugins_group_and_resources() {
     let env = Env::default();
     let mut app = GameApp::new(&env);
