@@ -32,6 +32,13 @@ pub enum CliError {
         file: String,
     },
 
+    /// The template does not belong to the requested target.
+    TemplateTargetMismatch {
+        template: &'static str,
+        target: &'static str,
+        template_target: &'static str,
+    },
+
     /// A requested embedded piece does not exist.
     UnknownPiece { name: String, available: String },
 
@@ -76,6 +83,14 @@ impl CliError {
                  https://github.com/salazarsebas/Cougr/issues"
                     .to_string(),
             ),
+            CliError::TemplateTargetMismatch {
+                template,
+                template_target,
+                ..
+            } => Some(format!(
+                "run `cougr new <name> --target {template_target} --template {template}`, \
+                 or pick a template for the target you asked for"
+            )),
             CliError::UnknownPiece { .. } => {
                 Some("run `cougr add --list` to see available pieces".to_string())
             }
@@ -113,6 +128,15 @@ impl fmt::Display for CliError {
             CliError::MissingTemplateAsset { template, file } => write!(
                 f,
                 "template `{template}` is missing the embedded file `{file}`"
+            ),
+            CliError::TemplateTargetMismatch {
+                template,
+                target,
+                template_target,
+            } => write!(
+                f,
+                "template `{template}` is a {template_target} template and cannot be used \
+                 with `--target {target}`"
             ),
             CliError::UnknownPiece { name, available } => {
                 write!(f, "unknown piece `{name}` (available: {available})")
@@ -191,6 +215,16 @@ mod tests {
                     },
                     Some(
                         "this is a bug in cougr-cli - please report it at https://github.com/salazarsebas/Cougr/issues",
+                    ),
+                ),
+                (
+                    CliError::TemplateTargetMismatch {
+                        template: "turn-based",
+                        target: "thruput",
+                        template_target: "soroban",
+                    },
+                    Some(
+                        "run `cougr new <name> --target soroban --template turn-based`, or pick a template for the target you asked for",
                     ),
                 ),
                 (

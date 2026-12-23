@@ -26,7 +26,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use crate::error::CliError;
-use crate::template::Template;
+use crate::template::{Target, Template};
 
 #[derive(Parser)]
 #[command(
@@ -99,9 +99,16 @@ enum Command {
         /// Name of the project. Becomes the crate name and the directory name.
         name: String,
 
-        /// Starting point for the generated project.
-        #[arg(short, long, value_enum, default_value_t = Template::Starter)]
-        template: Template,
+        /// Starting point for the generated project. Defaults to the
+        /// starter template for the target.
+        #[arg(short, long, value_enum)]
+        template: Option<Template>,
+
+        /// Chain the generated project targets. Soroban on Stellar
+        /// testnet is the default. Thruput is SDF's technology preview
+        /// on its own FutureNet.
+        #[arg(long, value_enum, default_value_t = Target::Soroban)]
+        target: Target,
 
         /// Directory to create the project in. Defaults to the current directory.
         #[arg(long, value_name = "DIR")]
@@ -146,8 +153,16 @@ fn main() -> ExitCode {
         Command::New {
             name,
             template,
+            target,
             path,
-        } => commands::new::run(&name, template, path.as_deref()).map_err(anyhow::Error::from),
+        } => {
+            let template = template.unwrap_or(match target {
+                Target::Soroban => Template::Starter,
+                Target::Thruput => Template::ThruputStarter,
+            });
+            commands::new::run(&name, template, target, path.as_deref())
+                .map_err(anyhow::Error::from)
+        }
 
         Command::Export { name, config, path } => {
             commands::new::export(&name, &config, path.as_deref()).map_err(anyhow::Error::from)

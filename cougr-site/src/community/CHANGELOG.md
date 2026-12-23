@@ -30,6 +30,13 @@
   performs an explicit modulo-`r` reduction for SHA-256 digests, so roots above
   the modulus no longer fail `validate_groth16_contract`. The circuit adapters
   in `zk::circuits` and `zk::advanced` use the canonical helpers. (#570)
+- **Breaking for `StorageWorld` users.** `add_component` now returns
+  `Result<(), CougrError>` and rejects unknown or despawned entities with
+  `EntityNotFound`; adding to an unloaded live entity reads its component-type
+  list without loading component data. `despawn_entity` now returns `false`
+  when the entity is unknown or already despawned. Removed components are
+  deleted from persistent storage on `flush()`. This also fixes adds to an
+  unloaded entity truncating its stored component list.
 - **Breaking for `examples/blind_auction` users.** `AuctionConfig` adds the
   `admin`, `commit_deadline`, and `reveal_deadline` fields, which changes its
   stored layout. `init_auction` now takes those values, requires admin auth,
@@ -72,6 +79,11 @@
   are consumed once per verification key and public-input vector using a
   persistent contract-storage nullifier; circuits must expose the entity ID as
   a public input. Update callers and circuits before upgrading.
+- **Breaking for Beta accounts users.** `SessionKey` now stores an authorized
+  `delegate: Address`, and session creation requires a delegate. The contract
+  type's XDR shape changed, so sessions stored by earlier versions cannot be
+  decoded and must be re-created. Session intents now require the delegate's
+  Soroban authorization over the account, key id, nonce, and action hash.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
@@ -79,8 +91,22 @@
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
   `1..=max_guardians` before persisting account configuration.
+- **Beta account storage layout.** `RecoverableAccount` now persists the
+  current owner under the `rcv_owner` key, keyed by the immutable account
+  identity. `owner(&Env)` returns that owner and falls back to the account
+  identity when the key is absent, preserving reads for accounts created
+  before this key existed.
 
 ### Added
+
+- **Automatic empty-archetype pruning and `ArchetypeWorld::compact` in `cougr_core`** -
+  `ArchetypeWorld` now automatically removes empty archetypes from both
+  `archetypes` and `archetype_index` when the last entity leaves via
+  `despawn_entity`, `remove_component`, or the move path of `add_component`,
+  while keeping archetype IDs monotonically increasing (using checked
+  arithmetic) and never reused. Added `ArchetypeWorld::compact` to remove any
+  legacy empty archetypes from worlds saved before automatic pruning without
+  changing the `Archetype` or `ArchetypeWorld` XDR layouts. (#587)
 
 - **Explicit BN254 Fr conversion helpers in `zk::experimental`.**
   `field_u64_to_scalar` encodes a `u64` canonically, `try_bytes32_to_scalar`

@@ -107,6 +107,7 @@ impl ZkDiceSession {
     pub fn open_session(
         env: Env,
         owner: Address,
+        delegate: Address,
         max_rolls: u32,
         expires_in: u64,
     ) -> ActiveSession {
@@ -120,7 +121,8 @@ impl ZkDiceSession {
             .expires_in(expires_in)
             .build_scope();
 
-        let key = SessionManager::approve(&env, &owner, scope).expect("session approved");
+        let key =
+            SessionManager::approve(&env, &owner, &delegate, scope).expect("session approved");
         let status = SessionManager::status(&env, &owner, &key.key_id).expect("session status");
         ActiveSession::from_status(&status, key.scope.expires_at)
     }

@@ -71,6 +71,7 @@ function keyOf(vector: ActionVector): SessionKey {
   keyId.fill(7);
   return {
     keyId,
+    delegate: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
     scope: toScope(vector.scope),
     createdAt: BigInt(vector.key.createdAt),
     operationsUsed: vector.key.operationsUsed,

@@ -23,6 +23,7 @@ const SESSION_KEYS_PREFIX: &str = "sess_keys";
 /// let key_id = BytesN::from_array(&env, &[7u8; 32]);
 /// let session_key = SessionKey {
 ///     key_id: key_id.clone(),
+///     delegate: Address::generate(&env),
 ///     scope: SessionScope {
 ///         allowed_actions: Vec::from_array(&env, [symbol_short!("move")]),
 ///         max_operations: 10,
@@ -270,7 +271,7 @@ mod tests {
     use soroban_sdk::{
         contract, contractimpl, symbol_short,
         testutils::{storage::Persistent, Address as _, Ledger as _},
-        vec, Env,
+        vec, Address, Env,
     };
 
     use crate::accounts::ttl::{ACCOUNT_TTL_EXTEND_TO, ACCOUNT_TTL_THRESHOLD};
@@ -286,6 +287,7 @@ mod tests {
     fn make_session_key(env: &Env, id_byte: u8, expires_at: u64) -> SessionKey {
         SessionKey {
             key_id: BytesN::from_array(env, &[id_byte; 32]),
+            delegate: Address::generate(env),
             scope: SessionScope {
                 allowed_actions: vec![env, symbol_short!("move")],
                 max_operations: 100,

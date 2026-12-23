@@ -1,7 +1,10 @@
 use super::*;
 use cougr_core::component::ComponentTrait;
 use cougr_core::privacy::stable::{to_on_chain_proof, MerkleTree, OnChainMerkleProof};
-use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, Env, Vec};
+use soroban_sdk::{
+    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    Address, Bytes, BytesN, Env, IntoVal, Vec,
+};
 
 fn setup_game() -> (Env, BattleshipContractClient<'static>, Address, Address) {
     let env = Env::default();
@@ -45,7 +48,8 @@ fn make_commitment(env: &Env, board: &[u32; 100], salt: &BytesN<32>) -> BytesN<3
 
 #[test]
 fn test_new_game() {
-    let (_env, client, player_a, player_b) = setup_game();
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
 
     client.new_game(&player_a, &player_b);
 
@@ -53,6 +57,110 @@ fn test_new_game() {
     assert_eq!(state.player_a, player_a);
     assert_eq!(state.player_b, player_b);
     assert_eq!(state.turn_state.phase, Phase::Setup);
+}
+
+#[test]
+#[should_panic(expected = "Players must be distinct")]
+fn test_new_game_rejects_same_player() {
+    let (env, client, player_a, _player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_a);
+}
+
+#[test]
+#[should_panic(expected = "Game already in progress")]
+fn test_new_game_rejects_unfinished_game() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_b);
+    client.new_game(&player_a, &player_b);
+}
+
+#[test]
+#[should_panic(expected = "Game already in progress")]
+fn test_new_game_cannot_replace_game_in_attack_phase() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_b);
+
+    let board = [0u32; 100];
+    let salt_a = BytesN::from_array(&env, &[1u8; 32]);
+    let salt_b = BytesN::from_array(&env, &[2u8; 32]);
+    let commitment_a = make_commitment(&env, &board, &salt_a);
+    let commitment_b = make_commitment(&env, &board, &salt_b);
+    let (root_a, _) = build_merkle_tree(&env, &board);
+    let (root_b, _) = build_merkle_tree(&env, &board);
+
+    client.commit_board(&player_a, &commitment_a, &root_a);
+    client.commit_board(&player_b, &commitment_b, &root_b);
+
+    // A third party cannot replace the game, and neither can the players
+    let outsider = Address::generate(&env);
+    client.new_game(&outsider, &player_b);
+}
+
+#[test]
+fn test_new_game_requires_auth_from_both_players() {
+    let (env, client, player_a, player_b) = setup_game();
+
+    // Only player_a consents to the game, so player_b's auth is missing.
+    env.mock_auths(&[MockAuth {
+        address: &player_a,
+        invoke: &MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "new_game",
+            args: (player_a.clone(), player_b.clone()).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert!(client.try_new_game(&player_a, &player_b).is_err());
+}
+
+#[test]
+fn test_new_game_allowed_once_previous_game_finished() {
+    let (env, client, player_a, player_b) = setup_game();
+    env.mock_all_auths();
+
+    client.new_game(&player_a, &player_b);
+
+    let board_a = [0u32; 100];
+    let mut board_b = [0u32; 100];
+    board_b[0] = 1;
+
+    let salt_a = BytesN::from_array(&env, &[1u8; 32]);
+    let salt_b = BytesN::from_array(&env, &[2u8; 32]);
+
+    let commitment_a = make_commitment(&env, &board_a, &salt_a);
+    let commitment_b = make_commitment(&env, &board_b, &salt_b);
+    let (root_a, _) = build_merkle_tree(&env, &board_a);
+    let (root_b, tree_b) = build_merkle_tree(&env, &board_b);
+
+    client.commit_board(&player_a, &commitment_a, &root_a);
+    client.commit_board(&player_b, &commitment_b, &root_b);
+
+    let mut state = client.get_state();
+    state.ship_status.remaining_b = 1;
+    env.as_contract(&client.address, || {
+        env.storage().instance().set(&GAME_KEY, &state);
+    });
+
+    client.attack(&player_a, &0, &0);
+    let proof = get_merkle_proof(&env, &tree_b, 0);
+    client.reveal_cell(&player_b, &0, &0, &1, &proof);
+
+    assert_eq!(client.get_state().turn_state.phase, Phase::Finished);
+
+    client.new_game(&player_a, &player_b);
+
+    let state = client.get_state();
+    assert_eq!(state.turn_state.phase, Phase::Setup);
+    assert_eq!(state.winner, None);
+    assert_eq!(state.ship_status.remaining_a, TOTAL_SHIP_CELLS);
+    assert_eq!(state.ship_status.remaining_b, TOTAL_SHIP_CELLS);
 }
 
 #[test]

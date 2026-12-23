@@ -67,7 +67,13 @@ Primary risks:
 Current posture:
 
 - accounts remain Beta
-- session semantics, replay domains, and typed intents are implemented, but the broader auth contract remains intentionally unfrozen inside the Beta `accounts` namespace
+- session intents require the stored delegate's Soroban authorization over
+  the account, key id, nonce, and action hash before budget or nonce changes
+- session key ids remain public identifiers, not credentials
+- the `SessionKey` XDR shape changed to include its delegate; previously stored
+  sessions are incompatible and must be re-created
+- the broader auth contract remains intentionally unfrozen inside the Beta
+  `accounts` namespace
 
 ### Replay and Intent Reuse
 

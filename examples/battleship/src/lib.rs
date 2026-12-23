@@ -92,7 +92,27 @@ pub struct BattleshipContract;
 
 #[contractimpl]
 impl BattleshipContract {
+    /// Starts a game between `player_a` and `player_b`.
+    ///
+    /// Both players authorize the call, so nobody can open a game on behalf
+    /// of two other addresses. The contract holds a single game slot, so a
+    /// new game may only start once the stored one has reached
+    /// [`Phase::Finished`]; overwriting a game in progress would wipe the
+    /// boards and hit counts the players already committed to.
     pub fn new_game(env: Env, player_a: Address, player_b: Address) {
+        if player_a == player_b {
+            panic!("Players must be distinct");
+        }
+
+        player_a.require_auth();
+        player_b.require_auth();
+
+        if let Some(previous) = env.storage().instance().get::<_, GameState>(&GAME_KEY) {
+            if previous.turn_state.phase != Phase::Finished {
+                panic!("Game already in progress");
+            }
+        }
+
         let zero_hash = BytesN::from_array(&env, &[0u8; 32]);
         let game = GameState {
             player_a: player_a.clone(),

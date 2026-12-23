@@ -45,6 +45,14 @@ END PHASE (anti-cheat)
 new_game(player_a, player_b)
 ```
 
+Both players must authorize the call, so a game can only be opened with
+their consent, and `player_a` and `player_b` must be different addresses.
+The contract stores a single game slot, so `new_game` only succeeds once the
+stored game has reached `Phase::Finished`; it never overwrites a game in
+progress. Because there is no timeout on a game, a game that both players
+abandon stays in the slot: neither a participant nor anyone else can start a
+new one in that deployment until the stored game is finished.
+
 Each player computes off-chain:
 ```rust
 // 1. Create 10x10 board (0=water, 1=ship)
@@ -91,7 +99,7 @@ Game ends when one player's ships are all sunk (17 hits total: 5+4+3+3+2).
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `new_game` | `player_a: Address`<br>`player_b: Address` | Initialize game |
+| `new_game` | `player_a: Address`<br>`player_b: Address` | Start a game; both players authorize, distinct addresses, only after the previous game is `Finished` |
 | `commit_board` | `player: Address`<br>`commitment: BytesN<32>`<br>`merkle_root: BytesN<32>` | Commit board layout |
 | `attack` | `attacker: Address`<br>`x: u32, y: u32` | Attack coordinates (0-9) |
 | `reveal_cell` | `defender: Address`<br>`x: u32, y: u32`<br>`value: u32`<br>`proof: OnChainMerkleProof` | Reveal cell with Merkle proof |
