@@ -88,7 +88,6 @@ pub struct GameApp {
     hooks: HookRegistry,
     resources: Vec<Resource>,
     plugins_registered: Vec<&'static str>,
-    startup_ran: bool,
 }
 
 impl GameApp {
@@ -99,7 +98,6 @@ impl GameApp {
             hooks: HookRegistry::new(),
             resources: Vec::new(),
             plugins_registered: Vec::new(),
-            startup_ran: false,
         }
     }
 
@@ -110,7 +108,6 @@ impl GameApp {
             hooks: HookRegistry::new(),
             resources: Vec::new(),
             plugins_registered: Vec::new(),
-            startup_ran: false,
         }
     }
 
@@ -392,7 +389,7 @@ impl GameApp {
     }
 
     pub fn run_startup(&mut self, env: &Env) -> Result<(), ScheduleError> {
-        if self.startup_ran {
+        if self.world.has_startup_marker(env) {
             return Ok(());
         }
         self.scheduler.begin_tick();
@@ -400,13 +397,13 @@ impl GameApp {
     }
 
     fn run_startup_in_current_tick(&mut self, env: &Env) -> Result<(), ScheduleError> {
-        if !self.startup_ran {
+        if !self.world.has_startup_marker(env) {
             self.scheduler.run_stage_in_current_tick(
                 ScheduleStage::Startup,
                 &mut self.world,
                 env,
             )?;
-            self.startup_ran = true;
+            self.world.set_startup_marker(env);
         }
         Ok(())
     }

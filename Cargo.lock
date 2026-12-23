@@ -426,10 +426,12 @@ version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "proc-macro2",
  "regex",
  "rust-embed",
  "serde",
  "serde_json",
+ "syn 2.0.117",
  "tempfile",
 ]
 

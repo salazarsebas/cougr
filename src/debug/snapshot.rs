@@ -178,6 +178,28 @@ mod tests {
     }
 
     #[test]
+    fn test_startup_marker_is_absent_from_debug_views() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        world.set_startup_marker(&env);
+
+        let snapshot = take_snapshot(&world, &env);
+        assert_eq!(snapshot.entity_count, 0);
+        assert_eq!(snapshot.entity_states.len(), 0);
+        assert_eq!(snapshot.version, 0);
+
+        let summary = crate::debug::inspect_world(&world, &env);
+        assert_eq!(summary.entity_count, 0);
+        assert_eq!(summary.total_components, 0);
+        assert_eq!(summary.table_entries, 0);
+
+        let metrics = crate::debug::collect_metrics(&world, &env);
+        assert_eq!(metrics.total_entities, 0);
+        assert_eq!(metrics.total_table_entries, 0);
+        assert_eq!(metrics.unique_component_types, 0);
+    }
+
+    #[test]
     fn test_snapshot_includes_sparse() {
         let env = Env::default();
         let mut world = SimpleWorld::new(&env);
