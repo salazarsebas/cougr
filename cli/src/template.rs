@@ -104,6 +104,8 @@ pub enum Template {
     HiddenInfo,
     /// Approve a session once, then play without wallet prompts (from `session_arena`).
     SessionAuth,
+    /// Simulate off chain, commit a state hash and score on chain, dispute window.
+    Checkpoint,
     /// Spawn entities and move them around a 2D world on Thruput
     /// (from `thruput/spawn_and_move`). Only with `--target thruput`.
     ThruputStarter,
@@ -117,6 +119,7 @@ impl Template {
             Template::TurnBased => "turn-based",
             Template::HiddenInfo => "hidden-info",
             Template::SessionAuth => "session-auth",
+            Template::Checkpoint => "checkpoint",
             Template::ThruputStarter => "thruput-starter",
         }
     }
@@ -128,6 +131,7 @@ impl Template {
             Template::TurnBased => "tic_tac_toe",
             Template::HiddenInfo => "hidden_hand",
             Template::SessionAuth => "session_arena",
+            Template::Checkpoint => "pong",
             Template::ThruputStarter => "thruput/spawn_and_move",
         }
     }
@@ -139,6 +143,9 @@ impl Template {
             Template::TurnBased => "a two-player turn-based board game on Soroban",
             Template::HiddenInfo => "a hidden-information game with ZK-verified deals on Soroban",
             Template::SessionAuth => "a session-key game loop with no per-move wallet prompts",
+            Template::Checkpoint => {
+                "simulate off chain, checkpoint a state hash and score on Soroban"
+            }
             Template::ThruputStarter => "spawn entities and move them around a 2D world on Thruput",
         }
     }
@@ -236,19 +243,21 @@ fn output_path(relative: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [Template; 5] = [
+    const ALL: [Template; 6] = [
         Template::Starter,
         Template::TurnBased,
         Template::HiddenInfo,
         Template::SessionAuth,
+        Template::Checkpoint,
         Template::ThruputStarter,
     ];
 
-    const SOROBAN: [Template; 4] = [
+    const SOROBAN: [Template; 5] = [
         Template::Starter,
         Template::TurnBased,
         Template::HiddenInfo,
         Template::SessionAuth,
+        Template::Checkpoint,
     ];
 
     /// Truncate a semver string to its `major.minor` prefix.
@@ -444,6 +453,7 @@ mod tests {
                 "turn-based",
                 "hidden-info",
                 "session-auth",
+                "checkpoint",
                 "thruput-starter"
             ]
         );
