@@ -387,35 +387,36 @@ pub struct AngryBirdsContract;
 
 #[contractimpl]
 impl AngryBirdsContract {
-    /// Initialize a new level with default configuration
+    /// Initialize a new level with default configuration.
+    ///
+    /// Requires `player`'s authorization. Refuses to overwrite a level that
+    /// is still `InProgress`; use `reset_level` to restart a live run, or call
+    /// `init_level` again once the run has ended `Won` or `Lost`.
     pub fn init_level(env: Env, player: Address, level_id: u32) -> LevelState {
-        let world_state = ECSWorldState {
-            level_config: LevelConfigComponent {
-                level_id,
-                status: GameStatus::InProgress,
-                player,
-            },
-            score: ScoreComponent {
-                points: 0,
-                birds_remaining: 3, // Start with 3 birds
-            },
-            projectile: ProjectileComponent {
-                bird_type: BirdType::Red,
-                angle: 0,
-                power: 0,
-                active: false,
-            },
-            positions: Vec::new(&env),
-            healths: Vec::new(&env),
-            materials: Vec::new(&env),
-        };
+        player.require_auth();
 
+        if let Some(existing) = env
+            .storage()
+            .instance()
+            .get::<_, ECSWorldState>(&ECS_WORLD_KEY)
+        {
+            if existing.level_config.status == GameStatus::InProgress {
+                panic!("level already in progress");
+            }
+        }
+
+        let world_state = Self::fresh_world_state(&env, player, level_id);
         env.storage().instance().set(&ECS_WORLD_KEY, &world_state);
         Self::world_to_level_state(&world_state)
     }
 
-    /// Shoot a bird with specified angle and power
+    /// Shoot a bird with specified angle and power.
+    ///
+    /// Requires `player`'s authorization; `player` must be the address that
+    /// started the level.
     pub fn shoot(env: Env, player: Address, angle: i32, power: i32) -> ShotOutcome {
+        player.require_auth();
+
         let mut world_state: ECSWorldState = env
             .storage()
             .instance()
@@ -471,8 +472,13 @@ impl AngryBirdsContract {
         Self::world_to_level_state(&world_state)
     }
 
-    /// Reset the level
+    /// Reset the level.
+    ///
+    /// Requires `player`'s authorization; `player` must be the address that
+    /// started the level. Works while a run is `InProgress`, `Won`, or `Lost`.
     pub fn reset_level(env: Env, player: Address) -> LevelState {
+        player.require_auth();
+
         let world_state: ECSWorldState = env
             .storage()
             .instance()
@@ -483,7 +489,32 @@ impl AngryBirdsContract {
             panic!("Not authorized");
         }
 
-        Self::init_level(env, player, world_state.level_config.level_id)
+        let fresh = Self::fresh_world_state(&env, player, world_state.level_config.level_id);
+        env.storage().instance().set(&ECS_WORLD_KEY, &fresh);
+        Self::world_to_level_state(&fresh)
+    }
+
+    fn fresh_world_state(env: &Env, player: Address, level_id: u32) -> ECSWorldState {
+        ECSWorldState {
+            level_config: LevelConfigComponent {
+                level_id,
+                status: GameStatus::InProgress,
+                player,
+            },
+            score: ScoreComponent {
+                points: 0,
+                birds_remaining: 3, // Start with 3 birds
+            },
+            projectile: ProjectileComponent {
+                bird_type: BirdType::Red,
+                angle: 0,
+                power: 0,
+                active: false,
+            },
+            positions: Vec::new(env),
+            healths: Vec::new(env),
+            materials: Vec::new(env),
+        }
     }
 
     // ECS Systems Implementation

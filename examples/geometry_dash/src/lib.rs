@@ -15,8 +15,25 @@ pub struct GeometryDashContract;
 
 #[contractimpl]
 impl GeometryDashContract {
-    /// Initialize a new game level
+    /// Initialize a new game level.
+    ///
+    /// Requires `player`'s authorization. Refuses to overwrite a run that is
+    /// still `Playing`; once the run has ended `Crashed` or `Completed`,
+    /// calling `init_game` again starts a fresh run for the same player.
     pub fn init_game(env: Env, player: Address, _level_id: u32) {
+        player.require_auth();
+
+        if let Some(world) = storage_get_world_opt(&env, &player) {
+            let entities = world.get_entities_with_component(&symbol_short!("status"), &env);
+            if !entities.is_empty() {
+                let id = entities.get(0).unwrap();
+                let data = world.get_component(id, &symbol_short!("status")).unwrap();
+                if GameStatus::deserialize(&env, &data).unwrap() == GameStatus::Playing {
+                    panic!("game already in progress");
+                }
+            }
+        }
+
         let mut world = SimpleWorld::new(&env);
 
         let id = world.spawn_entity();
@@ -76,8 +93,12 @@ impl GeometryDashContract {
         GameStatus::deserialize(&env, &data).unwrap()
     }
 
-    /// Trigger player jump/action
+    /// Trigger player jump/action.
+    ///
+    /// Requires `player`'s authorization; each player owns a separate run.
     pub fn jump(env: Env, player: Address) {
+        player.require_auth();
+
         let mut world = storage_get_world(&env, &player);
 
         // Process input
@@ -86,8 +107,12 @@ impl GeometryDashContract {
         storage_set_world(&env, &player, &world);
     }
 
-    /// Update game by one tick
+    /// Update game by one tick.
+    ///
+    /// Requires `player`'s authorization; each player owns a separate run.
     pub fn update_tick(env: Env, player: Address) {
+        player.require_auth();
+
         let mut world = storage_get_world(&env, &player);
         let entities = world.get_entities_with_component(&symbol_short!("status"), &env);
 
@@ -183,10 +208,11 @@ fn spawn_obstacle(
 }
 
 fn storage_get_world(env: &Env, player: &Address) -> SimpleWorld {
-    env.storage()
-        .persistent()
-        .get(player)
-        .expect("Game not initialized")
+    storage_get_world_opt(env, player).expect("Game not initialized")
+}
+
+fn storage_get_world_opt(env: &Env, player: &Address) -> Option<SimpleWorld> {
+    env.storage().persistent().get(player)
 }
 
 fn storage_set_world(env: &Env, player: &Address, world: &SimpleWorld) {

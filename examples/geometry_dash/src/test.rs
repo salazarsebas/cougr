@@ -1,11 +1,15 @@
 #[cfg(test)]
 mod tests {
     use crate::*;
-    use soroban_sdk::{testutils::Address as _, Address, Env};
+    use soroban_sdk::{
+        testutils::{Address as _, MockAuth, MockAuthInvoke},
+        Address, Env, IntoVal,
+    };
 
     #[test]
     fn test_initialization() {
         let env = Env::default();
+        env.mock_all_auths();
         let player = Address::generate(&env);
         let contract_id = env.register(GeometryDashContract, ());
         let client = GeometryDashContractClient::new(&env, &contract_id);
@@ -22,6 +26,7 @@ mod tests {
     #[test]
     fn test_movement() {
         let env = Env::default();
+        env.mock_all_auths();
         let player = Address::generate(&env);
         let contract_id = env.register(GeometryDashContract, ());
         let client = GeometryDashContractClient::new(&env, &contract_id);
@@ -38,6 +43,7 @@ mod tests {
     #[test]
     fn test_jump_physics() {
         let env = Env::default();
+        env.mock_all_auths();
         let player = Address::generate(&env);
         let contract_id = env.register(GeometryDashContract, ());
         let client = GeometryDashContractClient::new(&env, &contract_id);
@@ -55,6 +61,7 @@ mod tests {
     #[test]
     fn test_collision() {
         let env = Env::default();
+        env.mock_all_auths();
         let player = Address::generate(&env);
         let contract_id = env.register(GeometryDashContract, ());
         let client = GeometryDashContractClient::new(&env, &contract_id);
@@ -74,6 +81,7 @@ mod tests {
     #[test]
     fn test_mode_switch() {
         let env = Env::default();
+        env.mock_all_auths();
         let player = Address::generate(&env);
         let contract_id = env.register(GeometryDashContract, ());
         let client = GeometryDashContractClient::new(&env, &contract_id);
@@ -102,6 +110,7 @@ mod tests {
     #[test]
     fn test_invalid_action_after_crash_is_ignored() {
         let env = Env::default();
+        env.mock_all_auths();
         let player = Address::generate(&env);
         let contract_id = env.register(GeometryDashContract, ());
         let client = GeometryDashContractClient::new(&env, &contract_id);
@@ -121,5 +130,135 @@ mod tests {
     fn test_gameapp_tick_integration() {
         let env = Env::default();
         crate::systems::run_gameapp_tick(&env);
+    }
+
+    // ─── Authorization and re-init ──────────────────────────────────────────
+
+    #[test]
+    #[should_panic(expected = "HostError: Error(Auth, InvalidAction)")]
+    fn test_init_game_requires_auth() {
+        let env = Env::default();
+        let player = Address::generate(&env);
+        let contract_id = env.register(GeometryDashContract, ());
+        let client = GeometryDashContractClient::new(&env, &contract_id);
+
+        env.mock_auths(&[]);
+        client.init_game(&player, &0);
+    }
+
+    #[test]
+    #[should_panic(expected = "game already in progress")]
+    fn test_init_game_rejects_reinit_while_playing() {
+        let env = Env::default();
+        let player = Address::generate(&env);
+        let contract_id = env.register(GeometryDashContract, ());
+        let client = GeometryDashContractClient::new(&env, &contract_id);
+
+        env.mock_auths(&[MockAuth {
+            address: &player,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "init_game",
+                args: (&player, 0u32).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.init_game(&player, &0);
+
+        env.mock_auths(&[MockAuth {
+            address: &player,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "init_game",
+                args: (&player, 0u32).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.init_game(&player, &0);
+    }
+
+    #[test]
+    fn test_init_game_allowed_after_crash() {
+        let env = Env::default();
+        let player = Address::generate(&env);
+        let contract_id = env.register(GeometryDashContract, ());
+        let client = GeometryDashContractClient::new(&env, &contract_id);
+
+        env.mock_auths(&[MockAuth {
+            address: &player,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "init_game",
+                args: (&player, 0u32).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.init_game(&player, &0);
+
+        for _ in 0..10 {
+            env.mock_auths(&[MockAuth {
+                address: &player,
+                invoke: &MockAuthInvoke {
+                    contract: &contract_id,
+                    fn_name: "update_tick",
+                    args: (&player,).into_val(&env),
+                    sub_invokes: &[],
+                },
+            }]);
+            client.update_tick(&player);
+        }
+        assert_eq!(client.get_state(&player), GameStatus::Crashed);
+
+        env.mock_auths(&[MockAuth {
+            address: &player,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "init_game",
+                args: (&player, 0u32).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.init_game(&player, &0);
+        assert_eq!(client.get_state(&player), GameStatus::Playing);
+        assert_eq!(client.get_score(&player), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "HostError: Error(Auth, InvalidAction)")]
+    fn test_jump_rejects_foreign_player() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let player = Address::generate(&env);
+        let stranger = Address::generate(&env);
+        let contract_id = env.register(GeometryDashContract, ());
+        let client = GeometryDashContractClient::new(&env, &contract_id);
+
+        client.init_game(&player, &0);
+
+        env.mock_auths(&[MockAuth {
+            address: &stranger,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "jump",
+                args: (&player,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.jump(&player);
+    }
+
+    #[test]
+    #[should_panic(expected = "HostError: Error(Auth, InvalidAction)")]
+    fn test_update_tick_rejects_unauthenticated() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let player = Address::generate(&env);
+        let contract_id = env.register(GeometryDashContract, ());
+        let client = GeometryDashContractClient::new(&env, &contract_id);
+
+        client.init_game(&player, &0);
+
+        env.mock_auths(&[]);
+        client.update_tick(&player);
     }
 }
