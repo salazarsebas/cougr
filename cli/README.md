@@ -55,6 +55,7 @@ same code the framework's own reference projects run.
 | `turn-based` | `examples/tic_tac_toe` | Two players alternating on a board, with rich `Address`/`Vec` components |
 | `hidden-info` | `examples/hidden_hand` | Hidden hands verified with Groth16 proofs via `circuits::hidden_cards` |
 | `session-auth` | `examples/session_arena` | Approve a session once, play without wallet prompts, fall back to owner auth on expiry |
+| `checkpoint` | `examples/pong` | Simulate off chain, commit a state hash and score on chain, with a dispute window |
 | `thruput-starter` | `examples/thruput/spawn_and_move` | Spawn entities and move them around a 2D world on Thruput, with `--target thruput` |
 
 Templates are embedded in the binary at compile time, so `cougr new` works
