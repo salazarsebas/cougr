@@ -99,6 +99,11 @@
 
 ### Added
 
+- **Query cache validation in `cougr_core`.** Added `is_valid_for` to
+  `SimpleQueryState`, `SimpleQueryCache`, `ArchetypeQueryState`, and
+  `ArchetypeQueryCache` so cached query results can be checked against the
+  current world identity and query state.
+
 - **Automatic empty-archetype pruning and `ArchetypeWorld::compact` in `cougr_core`** -
   `ArchetypeWorld` now automatically removes empty archetypes from both
   `archetypes` and `archetype_index` when the last entity leaves via
