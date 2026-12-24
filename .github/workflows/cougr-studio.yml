@@ -30,11 +30,11 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20.x
+          node-version: 26.x
 
       # The studio resolves its colors from the shared design tokens package,
       # whose dist/ is generated rather than committed. Zero dependencies, so
