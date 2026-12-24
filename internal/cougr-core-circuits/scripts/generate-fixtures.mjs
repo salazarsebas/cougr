@@ -11,7 +11,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const FIXTURES = join(ROOT, "fixtures");
 
-const poseidon = await buildPoseidon();
+// The circuits and the on-chain verifier work over BN254 so the curve is explicit.
+const poseidon = await buildPoseidon("bn128");
 const F = poseidon.F;
 
 function hash(inputs) {
