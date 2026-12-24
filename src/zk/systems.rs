@@ -12,17 +12,24 @@ const VK_ID_DOMAIN: &[u8] = b"cougr.zk.vk-id.v1";
 const STATEMENT_NULLIFIER_DOMAIN: &[u8] = b"cougr.zk.statement-nullifier.v1";
 
 /// Read a big-endian `u64` from `data` at byte offset `offset`.
-fn read_u64(data: &Bytes, offset: u32) -> u64 {
+///
+/// Returns `None` if `data` does not contain 8 bytes starting at `offset`.
+fn try_read_u64(data: &Bytes, offset: u32) -> Option<u64> {
+    if data.len() < offset.checked_add(8)? {
+        return None;
+    }
     let mut arr = [0u8; 8];
     for i in 0..8u32 {
-        arr[i as usize] = data.get(offset + i).unwrap();
+        arr[i as usize] = data.get(offset + i)?;
     }
-    u64::from_be_bytes(arr)
+    Some(u64::from_be_bytes(arr))
 }
 
 /// Read a boolean from `data` at byte offset `offset`.
-fn read_bool(data: &Bytes, offset: u32) -> bool {
-    data.get(offset).unwrap() != 0
+///
+/// Returns `None` if `data` is shorter than `offset + 1`.
+fn try_read_bool(data: &Bytes, offset: u32) -> Option<bool> {
+    Some(data.get(offset)? != 0)
 }
 
 /// Encode a verified-marker component as `Bytes`.
@@ -33,13 +40,60 @@ pub fn encode_verified_marker(env: &Env, verified_at: u64) -> Bytes {
 }
 
 /// Decode a verified-marker component's `verified_at` timestamp.
+///
+/// Returns the timestamp encoded in the first 8 bytes of `data` as a
+/// big-endian `u64`.
+///
+/// If `data` is shorter than 8 bytes this returns `0`.  Callers that need to
+/// distinguish a missing timestamp from a genuine zero should use
+/// [`try_decode_verified_at`] instead, which returns `None` on short input.
+///
+/// Malformed (short) `VerifiedMarker` components are therefore treated as if
+/// they carry a `verified_at` of `0`; [`cleanup_verified_system`] will keep
+/// them until the max-age for timestamp `0` is exceeded.
 pub fn decode_verified_at(data: &Bytes) -> u64 {
-    read_u64(data, 0)
+    try_decode_verified_at(data).unwrap_or(0)
+}
+
+/// Fallible variant of [`decode_verified_at`].
+///
+/// Returns `None` when `data` contains fewer than 8 bytes, `Some(verified_at)`
+/// otherwise.  Over-long inputs decode from their prefix; excess bytes are
+/// ignored.
+pub fn try_decode_verified_at(data: &Bytes) -> Option<u64> {
+    try_read_u64(data, 0)
+}
+
+/// Decode a commit-reveal component encoded by [`encode_commit_reveal`].
+///
+/// Returns `Some((commitment, reveal_deadline, revealed))` when `data` is at
+/// least 41 bytes, `None` for any shorter (malformed) input.
+///
+/// Over-long components are accepted: excess bytes beyond the 41-byte minimum
+/// are ignored.  This preserves compatibility with games that append extra
+/// data to the component.
+///
+/// Malformed components (fewer than 41 bytes) are skipped by
+/// [`commit_reveal_deadline_system`] and left in place so that a game can
+/// still observe and repair them.
+pub fn try_decode_commit_reveal(env: &Env, data: &Bytes) -> Option<(BytesN<32>, u64, bool)> {
+    // Minimum layout: 32 commitment + 8 deadline + 1 revealed = 41 bytes.
+    if data.len() < 41 {
+        return None;
+    }
+    let mut commitment_arr = [0u8; 32];
+    for i in 0..32u32 {
+        commitment_arr[i as usize] = data.get(i)?;
+    }
+    let deadline = try_read_u64(data, 32)?;
+    let revealed = try_read_bool(data, 40)?;
+    let commitment = BytesN::from_array(env, &commitment_arr);
+    Some((commitment, deadline, revealed))
 }
 
 /// Encode a commit-reveal component as `Bytes`.
 ///
-/// Layout: `[commitment: 32 bytes | reveal_deadline: u64 (8 bytes) | revealed: u8 (1 byte)]`.
+/// Layout: `[commitment: 32 bytes | reveal_deadline: u64 (8 bytes, big-endian) | revealed: u8 (1 byte)]`.
 /// Total: 41 bytes.
 pub fn encode_commit_reveal(
     env: &Env,
@@ -185,8 +239,11 @@ pub fn verify_proofs_system(
 
 /// Check for expired commit-reveal deadlines.
 ///
-/// Removes `CommitReveal` components that have passed their deadline
-/// without being revealed.
+/// Removes `CommitReveal` components that have passed their deadline without
+/// being revealed.  Components that cannot be decoded (fewer than 41 bytes)
+/// are **skipped** and left in place; they are never removed by this system.
+/// Well-formed components that are revealed, or whose deadline has not yet
+/// elapsed, are also left in place.
 pub fn commit_reveal_deadline_system(world: &mut SimpleWorld, env: &Env) {
     let cr_sym = Symbol::new(env, COMMIT_REVEAL_TYPE);
     let entities = world.get_entities_with_component(&cr_sym, env);
@@ -196,8 +253,11 @@ pub fn commit_reveal_deadline_system(world: &mut SimpleWorld, env: &Env) {
         let entity_id = entities.get(i).unwrap();
 
         if let Some(data) = world.get_component(entity_id, &cr_sym) {
-            let deadline = read_u64(&data, 32);
-            let revealed = read_bool(&data, 40);
+            // Malformed components (< 41 bytes) are skipped, not removed.
+            let Some((_commitment, deadline, revealed)) = try_decode_commit_reveal(env, &data)
+            else {
+                continue;
+            };
 
             if !revealed && now > deadline {
                 world.remove_component(entity_id, &cr_sym);
@@ -206,9 +266,11 @@ pub fn commit_reveal_deadline_system(world: &mut SimpleWorld, env: &Env) {
     }
 }
 
-/// Remove `VerifiedMarker` components older than `max_age` ledgers.
+/// Remove `VerifiedMarker` components older than `max_age` ledger seconds.
 ///
 /// This prevents verified markers from accumulating indefinitely.
+/// Components that cannot be decoded (fewer than 8 bytes) are **skipped**
+/// and left in place; they are never removed by this system.
 pub fn cleanup_verified_system(world: &mut SimpleWorld, env: &Env, max_age: u64) {
     let verified_sym = Symbol::new(env, VERIFIED_MARKER_TYPE);
     let entities = world.get_entities_with_component(&verified_sym, env);
@@ -218,7 +280,10 @@ pub fn cleanup_verified_system(world: &mut SimpleWorld, env: &Env, max_age: u64)
         let entity_id = entities.get(i).unwrap();
 
         if let Some(data) = world.get_component(entity_id, &verified_sym) {
-            let verified_at = read_u64(&data, 0);
+            // Malformed components (< 8 bytes) are skipped, not removed.
+            let Some(verified_at) = try_decode_verified_at(&data) else {
+                continue;
+            };
 
             if now.saturating_sub(verified_at) > max_age {
                 world.remove_component(entity_id, &verified_sym);
@@ -326,6 +391,333 @@ mod tests {
             c: g1,
         }
     }
+
+    // -------------------------------------------------------------------------
+    // commit_reveal_deadline_system – malformed input tests
+    // -------------------------------------------------------------------------
+
+    /// Empty CommitReveal bytes: system must skip, not panic.
+    #[test]
+    fn test_commit_reveal_empty_bytes_skipped() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        world.add_component(e1, cr_sym.clone(), Bytes::new(&env));
+        commit_reveal_deadline_system(&mut world, &env);
+        // Malformed component is left in place (not removed).
+        assert!(world.has_component(e1, &cr_sym));
+    }
+
+    /// 7-byte CommitReveal bytes: too short, system must skip.
+    #[test]
+    fn test_commit_reveal_7_bytes_skipped() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        world.add_component(e1, cr_sym.clone(), Bytes::from_array(&env, &[0u8; 7]));
+        commit_reveal_deadline_system(&mut world, &env);
+        assert!(world.has_component(e1, &cr_sym));
+    }
+
+    /// 8-byte CommitReveal bytes: too short, system must skip.
+    #[test]
+    fn test_commit_reveal_8_bytes_skipped() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        world.add_component(e1, cr_sym.clone(), Bytes::from_array(&env, &[0u8; 8]));
+        commit_reveal_deadline_system(&mut world, &env);
+        assert!(world.has_component(e1, &cr_sym));
+    }
+
+    /// 40-byte CommitReveal bytes: one byte short of the 41-byte minimum.
+    /// System must skip.
+    #[test]
+    fn test_commit_reveal_40_bytes_skipped() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        world.add_component(e1, cr_sym.clone(), Bytes::from_array(&env, &[0u8; 40]));
+        commit_reveal_deadline_system(&mut world, &env);
+        assert!(world.has_component(e1, &cr_sym));
+    }
+
+    /// 41-byte CommitReveal bytes: the exact minimum; system must decode it.
+    #[test]
+    fn test_commit_reveal_41_bytes_decoded() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        // 32 zeros commitment | 8 zeros deadline (= 0) | 0 (not revealed)
+        // deadline = 0, now = 0, 0 > 0 = false → component kept.
+        world.add_component(e1, cr_sym.clone(), Bytes::from_array(&env, &[0u8; 41]));
+        commit_reveal_deadline_system(&mut world, &env);
+        assert!(world.has_component(e1, &cr_sym));
+    }
+
+    /// Over-long CommitReveal bytes: prefix is used; excess bytes are ignored.
+    #[test]
+    fn test_commit_reveal_over_long_decoded_from_prefix() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        let commitment = BytesN::from_array(&env, &[0xABu8; 32]);
+        // Well-formed 41-byte encoding with deadline=1000, not revealed.
+        let mut base = encode_commit_reveal(&env, &commitment, 1000, false);
+        // Append extra bytes.
+        base.push_back(0xFF);
+        base.push_back(0xFE);
+        world.add_component(e1, cr_sym.clone(), base);
+
+        // now = 0, deadline = 1000 → not expired, component kept.
+        commit_reveal_deadline_system(&mut world, &env);
+        assert!(world.has_component(e1, &cr_sym));
+    }
+
+    /// A malformed component next to well-formed expired and unexpired ones:
+    /// the well-formed expired one is removed, the others are kept.
+    #[test]
+    fn test_commit_reveal_malformed_plus_expired_plus_valid() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let cr_sym = Symbol::new(&env, COMMIT_REVEAL_TYPE);
+
+        // e_malformed: 7 bytes – should be skipped (kept).
+        let e_malformed = world.spawn_entity();
+        world.add_component(
+            e_malformed,
+            cr_sym.clone(),
+            Bytes::from_array(&env, &[0u8; 7]),
+        );
+
+        // e_expired: deadline = 0, now = 0 → 0 > 0 = false, NOT expired yet.
+        // To make it expire, deadline must be < now.
+        // We'll test with deadline = 0 and now > 0 by advancing the ledger.
+        let e_expired = world.spawn_entity();
+        let commitment = BytesN::from_array(&env, &[0x11u8; 32]);
+        // deadline = 0, so at now = 1 it will be expired.
+        world.add_component(
+            e_expired,
+            cr_sym.clone(),
+            encode_commit_reveal(&env, &commitment, 0, false),
+        );
+
+        // e_valid: deadline = 9999, never expired.
+        let e_valid = world.spawn_entity();
+        let c2 = BytesN::from_array(&env, &[0x22u8; 32]);
+        world.add_component(
+            e_valid,
+            cr_sym.clone(),
+            encode_commit_reveal(&env, &c2, 9999, false),
+        );
+
+        // Advance ledger so e_expired's deadline is in the past.
+        env.ledger().set_timestamp(1);
+        commit_reveal_deadline_system(&mut world, &env);
+
+        assert!(world.has_component(e_malformed, &cr_sym)); // skipped
+        assert!(!world.has_component(e_expired, &cr_sym)); // removed
+        assert!(world.has_component(e_valid, &cr_sym)); // kept
+    }
+
+    // -------------------------------------------------------------------------
+    // cleanup_verified_system – malformed input tests
+    // -------------------------------------------------------------------------
+
+    /// Empty VerifiedMarker bytes: system must skip, not panic.
+    #[test]
+    fn test_cleanup_verified_empty_bytes_skipped() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let verified_sym = Symbol::new(&env, VERIFIED_MARKER_TYPE);
+
+        world.add_component(e1, verified_sym.clone(), Bytes::new(&env));
+        cleanup_verified_system(&mut world, &env, 0);
+        assert!(world.has_component(e1, &verified_sym));
+    }
+
+    /// 7-byte VerifiedMarker bytes: too short, system must skip.
+    #[test]
+    fn test_cleanup_verified_7_bytes_skipped() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let verified_sym = Symbol::new(&env, VERIFIED_MARKER_TYPE);
+
+        world.add_component(e1, verified_sym.clone(), Bytes::from_array(&env, &[0u8; 7]));
+        cleanup_verified_system(&mut world, &env, 0);
+        assert!(world.has_component(e1, &verified_sym));
+    }
+
+    /// 8-byte VerifiedMarker bytes: exactly the minimum; system must decode it.
+    #[test]
+    fn test_cleanup_verified_8_bytes_decoded() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let verified_sym = Symbol::new(&env, VERIFIED_MARKER_TYPE);
+
+        // verified_at = 0, max_age = 1000, now = 0 → age = 0 ≤ 1000, kept.
+        world.add_component(e1, verified_sym.clone(), Bytes::from_array(&env, &[0u8; 8]));
+        cleanup_verified_system(&mut world, &env, 1000);
+        assert!(world.has_component(e1, &verified_sym));
+    }
+
+    /// 40-byte VerifiedMarker bytes: over-long, prefix is used; excess ignored.
+    #[test]
+    fn test_cleanup_verified_40_bytes_decoded_from_prefix() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let verified_sym = Symbol::new(&env, VERIFIED_MARKER_TYPE);
+
+        // 8 bytes encode verified_at = 0; remaining 32 bytes are ignored.
+        world.add_component(
+            e1,
+            verified_sym.clone(),
+            Bytes::from_array(&env, &[0u8; 40]),
+        );
+        cleanup_verified_system(&mut world, &env, 1000);
+        assert!(world.has_component(e1, &verified_sym));
+    }
+
+    /// 41-byte VerifiedMarker bytes: over-long, prefix is used; excess ignored.
+    #[test]
+    fn test_cleanup_verified_41_bytes_decoded_from_prefix() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let e1 = world.spawn_entity();
+        let verified_sym = Symbol::new(&env, VERIFIED_MARKER_TYPE);
+
+        world.add_component(
+            e1,
+            verified_sym.clone(),
+            Bytes::from_array(&env, &[0u8; 41]),
+        );
+        cleanup_verified_system(&mut world, &env, 1000);
+        assert!(world.has_component(e1, &verified_sym));
+    }
+
+    /// A malformed component next to well-formed expired and unexpired ones:
+    /// the well-formed expired one is removed, the others are kept.
+    #[test]
+    fn test_cleanup_verified_malformed_plus_expired_plus_valid() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let verified_sym = Symbol::new(&env, VERIFIED_MARKER_TYPE);
+
+        // e_malformed: 7 bytes – should be skipped (kept).
+        let e_malformed = world.spawn_entity();
+        world.add_component(
+            e_malformed,
+            verified_sym.clone(),
+            Bytes::from_array(&env, &[0u8; 7]),
+        );
+
+        // e_expired: verified_at = 0; at now = 101 and max_age = 100 → expired.
+        let e_expired = world.spawn_entity();
+        world.add_component(
+            e_expired,
+            verified_sym.clone(),
+            encode_verified_marker(&env, 0),
+        );
+
+        // e_valid: verified_at = 100; at now = 101 → age = 1 ≤ 100, kept.
+        let e_valid = world.spawn_entity();
+        world.add_component(
+            e_valid,
+            verified_sym.clone(),
+            encode_verified_marker(&env, 100),
+        );
+
+        env.ledger().set_timestamp(101);
+        cleanup_verified_system(&mut world, &env, 100);
+
+        assert!(world.has_component(e_malformed, &verified_sym)); // skipped
+        assert!(!world.has_component(e_expired, &verified_sym)); // removed
+        assert!(world.has_component(e_valid, &verified_sym)); // kept
+    }
+
+    // -------------------------------------------------------------------------
+    // try_decode_commit_reveal – unit tests
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_try_decode_commit_reveal_empty() {
+        let env = Env::default();
+        assert!(try_decode_commit_reveal(&env, &Bytes::new(&env)).is_none());
+    }
+
+    #[test]
+    fn test_try_decode_commit_reveal_40_bytes() {
+        let env = Env::default();
+        assert!(try_decode_commit_reveal(&env, &Bytes::from_array(&env, &[0u8; 40])).is_none());
+    }
+
+    #[test]
+    fn test_try_decode_commit_reveal_roundtrip() {
+        let env = Env::default();
+        let commitment = BytesN::from_array(&env, &[0x42u8; 32]);
+        let encoded = encode_commit_reveal(&env, &commitment, 99999, false);
+        let (dec_commitment, dec_deadline, dec_revealed) =
+            try_decode_commit_reveal(&env, &encoded).unwrap();
+        assert_eq!(dec_commitment, commitment);
+        assert_eq!(dec_deadline, 99999);
+        assert!(!dec_revealed);
+    }
+
+    // -------------------------------------------------------------------------
+    // try_decode_verified_at – unit tests
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn test_try_decode_verified_at_empty() {
+        let env = Env::default();
+        assert_eq!(try_decode_verified_at(&Bytes::new(&env)), None);
+    }
+
+    #[test]
+    fn test_try_decode_verified_at_7_bytes() {
+        let env = Env::default();
+        assert_eq!(
+            try_decode_verified_at(&Bytes::from_array(&env, &[0u8; 7])),
+            None
+        );
+    }
+
+    #[test]
+    fn test_try_decode_verified_at_8_bytes() {
+        let env = Env::default();
+        assert_eq!(
+            try_decode_verified_at(&Bytes::from_array(&env, &[0u8; 8])),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn test_decode_verified_at_short_returns_zero() {
+        let env = Env::default();
+        // decode_verified_at must not panic; returns 0 for short input.
+        assert_eq!(decode_verified_at(&Bytes::new(&env)), 0);
+        assert_eq!(decode_verified_at(&Bytes::from_array(&env, &[0u8; 7])), 0);
+    }
+
+    // -------------------------------------------------------------------------
+    // Existing tests (unchanged behaviour)
+    // -------------------------------------------------------------------------
 
     #[test]
     fn test_commit_reveal_deadline_keeps_non_expired() {

@@ -15,4 +15,6 @@ pub use super::merkle::{
     verify_inclusion, verify_inclusion_at_depth, MerkleProof, MerkleTree, OnChainMerkleProof,
     SparseMerkleTree,
 };
-pub use super::systems::{commit_reveal_deadline_system, encode_commit_reveal};
+pub use super::systems::{
+    commit_reveal_deadline_system, encode_commit_reveal, try_decode_commit_reveal,
+};

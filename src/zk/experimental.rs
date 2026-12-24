@@ -34,7 +34,8 @@ pub use super::merkle::{
 };
 pub use super::systems::{
     cleanup_verified_system, commit_reveal_deadline_system, decode_verified_at,
-    encode_commit_reveal, encode_verified_marker, verify_proofs_system, verify_proofs_with,
+    encode_commit_reveal, encode_verified_marker, try_decode_commit_reveal, try_decode_verified_at,
+    verify_proofs_system, verify_proofs_with,
 };
 pub use super::traits::{
     bytes32_to_scalar, bytes32_to_scalar_reduced, field_i32_to_scalar, field_u32_to_scalar,
