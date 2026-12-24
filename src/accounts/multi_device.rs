@@ -157,6 +157,12 @@ impl MultiDeviceProvider for DeviceManager {
         }
 
         DeviceStorage::store_devices(env, &self.address, &new_devices);
+        super::events::emit_device_registered(
+            env,
+            &self.address,
+            &device.key_id,
+            &device.device_name,
+        );
         Ok(device)
     }
 
@@ -180,6 +186,9 @@ impl MultiDeviceProvider for DeviceManager {
 
         DeviceStorage::update_device(env, &self.address, key_id, |d| {
             d.is_active = false;
+        })
+        .map(|()| {
+            super::events::emit_device_revoked(env, &self.address, key_id);
         })
     }
 
@@ -246,6 +255,7 @@ impl MultiDeviceProvider for DeviceManager {
 
         if revoked > 0 {
             DeviceStorage::store_devices(env, &self.address, &new_devices);
+            super::events::emit_device_cleanup(env, &self.address, revoked);
         }
 
         revoked
@@ -707,5 +717,209 @@ mod tests {
                 Err(AccountError::DeviceNotFound)
             );
         });
+    }
+
+    // ── Lifecycle events (#586) ────────────────────────────────────────────
+
+    #[test]
+    fn test_register_device_emits_registered_event() {
+        use crate::accounts::events::AccountDeviceRegisteredEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let (key_id, device_name) = env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::new(addr.clone(), default_policy(), &env);
+            let key_id = BytesN::from_array(&env, &[7u8; 32]);
+            let device = manager
+                .register_device(&env, key_id.clone(), symbol_short!("phone"))
+                .unwrap();
+            (key_id, device.device_name.clone())
+        });
+
+        let expected = [AccountDeviceRegisteredEvent {
+            kind: Symbol::new(&env, "device_registered"),
+            account: addr.clone(),
+            key_id,
+            device_name,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_failed_device_registration_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let key_id = BytesN::from_array(&env, &[7u8; 32]);
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::new(addr.clone(), default_policy(), &env);
+            manager
+                .register_device(&env, key_id.clone(), symbol_short!("phone"))
+                .unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::load(addr.clone());
+            assert_eq!(
+                manager.register_device(&env, key_id.clone(), symbol_short!("dup")),
+                Err(AccountError::DuplicateDeviceKey)
+            );
+        });
+
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_revoke_device_emits_revoked_event() {
+        use crate::accounts::events::AccountDeviceRevokedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let key_id = {
+            let id = BytesN::from_array(&env, &[7u8; 32]);
+            env.as_contract(&contract_id, || {
+                let mut manager = DeviceManager::new(addr.clone(), default_policy(), &env);
+                manager
+                    .register_device(&env, id.clone(), symbol_short!("phone"))
+                    .unwrap();
+            });
+            id
+        };
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::load(addr.clone());
+            manager.revoke_device(&env, &key_id).unwrap();
+        });
+
+        let expected = [AccountDeviceRevokedEvent {
+            kind: Symbol::new(&env, "device_revoked"),
+            account: addr.clone(),
+            key_id,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_failed_device_revoke_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::new(addr.clone(), default_policy(), &env);
+            let key_id = BytesN::from_array(&env, &[99u8; 32]);
+            assert_eq!(
+                manager.revoke_device(&env, &key_id),
+                Err(AccountError::DeviceNotFound)
+            );
+        });
+
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_update_last_used_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let key_id = BytesN::from_array(&env, &[7u8; 32]);
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::new(addr.clone(), default_policy(), &env);
+            manager
+                .register_device(&env, key_id.clone(), symbol_short!("phone"))
+                .unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::load(addr.clone());
+            manager.update_last_used(&env, &key_id).unwrap();
+        });
+
+        // Usage tracking is routine bookkeeping, not a lifecycle action.
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_cleanup_inactive_emits_summary_event() {
+        use crate::accounts::events::AccountDeviceCleanupEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let policy = DevicePolicy {
+                max_devices: 3,
+                auto_revoke_after: 500,
+            };
+            let mut manager = DeviceManager::new(addr.clone(), policy, &env);
+            manager
+                .register_device(
+                    &env,
+                    BytesN::from_array(&env, &[1u8; 32]),
+                    symbol_short!("phone"),
+                )
+                .unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::load(addr.clone());
+            env.ledger().with_mut(|li| {
+                li.timestamp = 700;
+            });
+            assert_eq!(manager.cleanup_inactive(&env), 1);
+        });
+
+        let expected = [AccountDeviceCleanupEvent {
+            kind: Symbol::new(&env, "device_cleanup"),
+            account: addr.clone(),
+            revoked: 1,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_cleanup_inactive_with_nothing_revoked_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::new(addr.clone(), default_policy(), &env);
+            manager
+                .register_device(
+                    &env,
+                    BytesN::from_array(&env, &[1u8; 32]),
+                    symbol_short!("phone"),
+                )
+                .unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut manager = DeviceManager::load(addr.clone());
+            assert_eq!(manager.cleanup_inactive(&env), 0);
+        });
+
+        assert!(env.events().all().events().is_empty());
     }
 }

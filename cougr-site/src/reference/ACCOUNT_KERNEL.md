@@ -227,6 +227,59 @@ Current fields:
 - session key id, when applicable
 - remaining operations, when applicable
 
+## Account Lifecycle Events
+
+Every account lifecycle action publishes exactly one Soroban contract event
+under the `("COUGR", "acct", <kind>)` topic family, so wallets, frontends and
+indexers can observe account state changes without polling storage. The event
+structs live in `cougr_core::accounts::events` and use `#[contractevent]`,
+matching `src/ecs_events.rs`.
+
+| Kind (third topic) | Emitted by | Data payload |
+| --- | --- | --- |
+| `session_created` | `ContractAccount::create_session` | `account`, `key_id`, `expires_at` |
+| `session_revoked` | `ContractAccount::revoke_session` | `account`, `key_id` |
+| `session_renewed` | `SessionStorage::renew_session` | `account`, `key_id`, `expires_at` |
+| `session_cleanup` | `SessionStorage::cleanup_expired` | `account`, `removed` |
+| `passkey_registered` | `Secp256r1Storage::store` (new label) | `account`, `label` |
+| `passkey_replaced` | `Secp256r1Storage::store` (existing label) | `account`, `label` |
+| `passkey_removed` | `Secp256r1Storage::remove` | `account`, `label` |
+| `device_registered` | `DeviceManager::register_device` | `account`, `key_id`, `device_name` |
+| `device_revoked` | `DeviceManager::revoke_device` | `account`, `key_id` |
+| `device_cleanup` | `DeviceManager::cleanup_inactive` | `account`, `revoked` |
+| `recovery_initiated` | `RecoverableAccount::initiate_recovery` | `account`, `new_owner`, `timelock_until` |
+| `recovery_approved` | `RecoverableAccount::approve_recovery` | `account`, `guardian` |
+| `recovery_cancelled` | `RecoverableAccount::cancel_recovery` | `account` |
+| `recovery_executed` | `RecoverableAccount::execute_recovery` | `account`, `new_owner` |
+
+Rules the emitters follow:
+
+- Exactly one event per lifecycle action, published only after the action
+  succeeds. An operation that fails publishes nothing.
+- `SessionStorage::store` is an upsert, so it publishes nothing; session
+  creation is published by `ContractAccount::create_session`, which runs after
+  the collision check. Overwriting a passkey label publishes
+  `passkey_replaced`, not `passkey_registered`.
+- Batch cleanups (`cleanup_expired`, `cleanup_inactive`) publish one summary
+  event carrying the removed count, and only when at least one entry was
+  removed.
+- Routine usage writes publish nothing: `consume_authorized_session`,
+  `increment_usage`, `update_last_used`, and the idempotent
+  `approve_recovery` re-approval path that records nothing.
+- Payloads are small and fixed-shape per kind, and carry only values an
+  observer could already read from contract storage. They never include
+  secrets, signatures, or session scope details such as allowed actions or
+  operation budgets.
+- Events are notifications, not authorization. Indexers must read contract
+  storage to confirm account state; an event alone is not proof of state.
+
+Consumers subscribe with the `COUGR` + `acct` topic prefix, or filter on the
+third topic for one kind. The TypeScript decoder in
+`packages/sdk-events/src/events.ts` returns `null` for unknown `COUGR`
+families, so it continues to ignore `acct` events until a dedicated decoder is
+built against this schema. The kinds and payload field names above are stable:
+only additive kinds are allowed after review.
+
 ## Integration Note
 
 The account kernel is now consumed through the curated `accounts` / `auth`

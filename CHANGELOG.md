@@ -99,6 +99,26 @@
 
 ### Added
 
+- **Account lifecycle events in `cougr_core::accounts::events`.** Sessions,
+  passkeys, devices and recovery now publish exactly one Soroban contract
+  event per lifecycle action under the `("COUGR", "acct", <kind>)` topic
+  family: `ContractAccount::create_session`/`revoke_session` publish
+  `session_created`/`session_revoked`, `SessionStorage::renew_session`
+  publishes `session_renewed`, `SessionStorage::cleanup_expired`,
+  `Secp256r1Storage::store`/`remove`, `DeviceManager::register_device`/
+  `revoke_device`/`cleanup_inactive` and the four `RecoverableAccount`
+  recovery actions each publish their documented kind, with passkey stores
+  distinguishing `passkey_registered` from `passkey_replaced` by whether the
+  label already existed. Batch cleanups publish one summary event carrying a
+  count, and only when something was removed. Routine usage writes, including
+  `consume_authorized_session`, `increment_usage`, `update_last_used` and the
+  `SessionStorage::store` upsert, publish nothing, and failing operations
+  publish nothing. Payloads are small, fixed-shape and contain only values an
+  observer can already read from storage. The schema is documented in
+  [docs/ACCOUNT_KERNEL.md](docs/ACCOUNT_KERNEL.md#account-lifecycle-events);
+  events are notifications, not authorization. The `sdk-events` TypeScript
+  decoder keeps returning `null` for unknown `COUGR` families such as `acct`.
+  (#586)
 - **Query cache validation in `cougr_core`.** Added `is_valid_for` to
   `SimpleQueryState`, `SimpleQueryCache`, `ArchetypeQueryState`, and
   `ArchetypeQueryCache` so cached query results can be checked against the
