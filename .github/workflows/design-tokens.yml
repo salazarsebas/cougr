@@ -25,11 +25,11 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20.x
+          node-version: 26.x
 
       # docs/BRAND.md is the source of truth; this fails when tokens.json has
       # drifted from it, which is the drift a generated-and-ignored dist/ cannot

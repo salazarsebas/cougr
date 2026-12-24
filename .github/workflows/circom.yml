@@ -31,7 +31,7 @@ jobs:
       run:
         working-directory: internal/cougr-core-circuits
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -39,9 +39,9 @@ jobs:
           bun-version: "1.3.11"
 
       - name: Setup Node.js (circom witness calculator)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "26"
 
       - name: Install toolchain dependencies
         run: bun install --frozen-lockfile
@@ -54,7 +54,7 @@ jobs:
           circom --version
 
       - name: Cache pot14 ptau
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: internal/cougr-core-circuits/keys/pot14_final.ptau
           key: pot14-final-${{ runner.os }}-v1
@@ -67,7 +67,7 @@ jobs:
         run: cargo test --test integration_circuits --features testutils
 
       - name: Upload exported verification keys
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: success()
         with:
           name: cougr-circuit-vks-test
