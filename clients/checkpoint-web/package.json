@@ -9,18 +9,18 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@stellar/freighter-api": "6.0.1",
-    "@stellar/stellar-sdk": "17.1.0",
-    "react": "19.2.6",
-    "react-dom": "19.2.6"
+    "@stellar/freighter-api": "6.0.2",
+    "@stellar/stellar-sdk": "17.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.2.14",
-    "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "6.0.1",
-    "jsdom": "27.0.0",
-    "typescript": "6.0.2",
-    "vite": "8.0.12",
-    "vitest": "5.0.1"
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "jsdom": "27.4.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   }
 }

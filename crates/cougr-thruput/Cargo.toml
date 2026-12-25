@@ -52,12 +52,12 @@ thruput-integration-test = ["dep:thruput-json-rpc-client", "dep:tokio", "dep:ser
 # / `cargo check` (and rust-analyzer) see a buildable crate without `dev`
 # being a default feature, and the rv32 build stays `no_std`.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-thruput-sdk = { version = "=0.67.0", features = ["alloc"] }
+thruput-sdk = { version = "=0.67.1", features = ["alloc"] }
 
 [target.'cfg(not(target_arch = "riscv32"))'.dependencies]
-thruput-sdk = { version = "=0.67.0", features = ["std"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"], optional = true }
-serde_json = { version = "1", optional = true }
+thruput-sdk = { version = "=0.67.1", features = ["std"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread"], optional = true }
+serde_json = { version = "1.0.157", optional = true }
 
 [target.'cfg(not(target_arch = "riscv32"))'.dependencies.thruput-json-rpc-client]
 version = "0.49.1"

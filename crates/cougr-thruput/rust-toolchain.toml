@@ -1,5 +1,5 @@
 [toolchain]
-channel = "nightly-2026-07-01"
+channel = "nightly-2026-12-25"
 profile = "default"
 targets = ["riscv32im-unknown-none-elf"]
 components = ["rust-src"]
