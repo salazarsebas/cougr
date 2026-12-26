@@ -12,6 +12,13 @@ use soroban_sdk::{contracttype, Bytes, Env, Map, Symbol, Vec};
 /// Each unique combination of component types forms an archetype.
 /// Entities with the same component set share an archetype, enabling
 /// batch iteration without per-entity type checks.
+///
+/// When the last entity leaves an archetype (via [`Self::despawn_entity`],
+/// [`Self::remove_component`], or the move path of [`Self::add_component`]),
+/// the empty archetype is removed from both `archetypes` and `archetype_index`.
+/// Archetype IDs are monotonically increasing and never reused: recreating a
+/// component combination after it has been pruned allocates a fresh ID using
+/// checked arithmetic.
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct ArchetypeWorld {
@@ -62,7 +69,7 @@ impl ArchetypeWorld {
                     helpers::build_new_types(&arch.component_types, &component_type, env);
                 let mut extracted = arch.remove_entity(entity_id, env);
                 extracted.set(component_type, data);
-                self.archetypes.set(arch_id, arch);
+                self.save_or_prune_archetype(arch_id, arch);
 
                 let target_id = self.get_or_create_archetype(new_types, env);
                 if let Some(mut target) = self.archetypes.get(target_id) {
@@ -121,7 +128,7 @@ impl ArchetypeWorld {
 
         let mut extracted = arch.remove_entity(entity_id, env);
         extracted.remove(component_type.clone());
-        self.archetypes.set(arch_id, arch);
+        self.save_or_prune_archetype(arch_id, arch);
 
         if new_type_list.is_empty() {
             self.entity_archetype.remove(entity_id);
@@ -162,11 +169,39 @@ impl ArchetypeWorld {
         if let Some(arch_id) = self.entity_archetype.get(entity_id) {
             if let Some(mut arch) = self.archetypes.get(arch_id) {
                 arch.remove_entity(entity_id, env);
-                self.archetypes.set(arch_id, arch);
+                self.save_or_prune_archetype(arch_id, arch);
             }
             self.entity_archetype.remove(entity_id);
         }
         self.version += 1;
+    }
+
+    /// Removes any empty archetypes from `archetypes` and `archetype_index`.
+    ///
+    /// Structural transitions prune empty archetypes automatically, so this is
+    /// primarily useful for cleaning up worlds serialized before pruning was
+    /// introduced. Returns the number of empty archetypes removed. Live
+    /// entities, existing archetype IDs, `next_archetype_id`, and `version`
+    /// remain unchanged.
+    ///
+    /// This method is never called implicitly because it scans every entry in
+    /// `archetypes`.
+    pub fn compact(&mut self) -> u32 {
+        let mut empty: alloc::vec::Vec<(ArchetypeId, Vec<Symbol>)> = alloc::vec::Vec::new();
+        for arch_id in self.archetypes.keys().iter() {
+            if let Some(arch) = self.archetypes.get(arch_id) {
+                if arch.entity_count() == 0 {
+                    empty.push((arch_id, arch.component_types));
+                }
+            }
+        }
+
+        let removed = empty.len() as u32;
+        for (arch_id, component_types) in empty {
+            self.archetypes.remove(arch_id);
+            self.archetype_index.remove(component_types);
+        }
+        removed
     }
 
     pub fn query(&self, required_components: &[Symbol], env: &Env) -> Vec<EntityId> {
@@ -259,13 +294,25 @@ impl ArchetypeWorld {
         world
     }
 
+    fn save_or_prune_archetype(&mut self, arch_id: ArchetypeId, arch: Archetype) {
+        if arch.entity_count() == 0 {
+            self.archetypes.remove(arch_id);
+            self.archetype_index.remove(arch.component_types);
+        } else {
+            self.archetypes.set(arch_id, arch);
+        }
+    }
+
     fn get_or_create_archetype(&mut self, component_types: Vec<Symbol>, env: &Env) -> ArchetypeId {
         if let Some(existing) = self.archetype_index.get(component_types.clone()) {
             return existing;
         }
 
         let id = self.next_archetype_id;
-        self.next_archetype_id += 1;
+        self.next_archetype_id = self
+            .next_archetype_id
+            .checked_add(1)
+            .expect("archetype id overflow: next_archetype_id exceeded u32::MAX");
 
         let arch = Archetype::new(env, id, component_types.clone());
         self.archetypes.set(id, arch);

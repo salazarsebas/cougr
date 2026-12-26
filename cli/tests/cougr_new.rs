@@ -12,7 +12,13 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const TEMPLATES: [&str; 4] = ["starter", "turn-based", "hidden-info", "session-auth"];
+const TEMPLATES: [&str; 5] = [
+    "starter",
+    "turn-based",
+    "hidden-info",
+    "session-auth",
+    "checkpoint",
+];
 
 fn cougr(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_cougr"))
@@ -62,6 +68,100 @@ fn every_template_generates_a_complete_project() {
                 "`{template}` did not generate `{expected}`"
             );
         }
+    }
+}
+
+#[test]
+fn thruput_target_generates_the_thruput_starter() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = cougr(&[
+        "new",
+        "demo",
+        "--target",
+        "thruput",
+        "--path",
+        dir.path().to_str().expect("utf-8 temp path"),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("thruput build"), "{stdout}");
+    assert!(stdout.contains("thruput test"), "{stdout}");
+    assert!(!stdout.contains("stellar contract build"), "{stdout}");
+
+    let project = dir.path().join("demo");
+    for expected in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        ".gitignore",
+        "rust-toolchain.toml",
+        "thruput.toml",
+        ".cargo/config.toml",
+        ".cargo/contract.toml",
+        "build.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/implementation.rs",
+        "tests/test.rs",
+        "tests/test_rv32.rs",
+        "tests/common/mod.rs",
+    ] {
+        assert!(project.join(expected).is_file(), "missing {expected}");
+    }
+    let manifest = std::fs::read_to_string(project.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("thruput-sdk = { version = \"=0.67.0\" }"));
+    assert!(!manifest.contains("cougr-core"));
+    assert!(!manifest.contains("soroban-sdk"));
+}
+
+#[test]
+fn a_soroban_template_with_thruput_target_is_a_usage_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = cougr(&[
+        "new",
+        "demo",
+        "--target",
+        "thruput",
+        "--template",
+        "turn-based",
+        "--path",
+        dir.path().to_str().expect("utf-8 temp path"),
+    ]);
+    assert!(!output.status.success());
+    let message = stderr(&output);
+    assert!(message.contains("turn-based"), "{message}");
+    assert!(message.contains("thruput"), "{message}");
+    assert!(!dir.path().join("demo").exists());
+}
+
+#[test]
+fn published_package_contains_the_thruput_template_files() {
+    let output = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["package", "--list", "-p", "cougr-cli", "--allow-dirty"])
+        .output()
+        .expect("run cargo package --list");
+    assert!(
+        output.status.success(),
+        "cargo package --list failed: {}",
+        stderr(&output)
+    );
+    let listing = String::from_utf8_lossy(&output.stdout);
+    for expected in [
+        "templates/thruput-starter/.cargo/config.toml",
+        "templates/thruput-starter/.cargo/contract.toml",
+        "templates/thruput-starter/rust-toolchain.toml",
+        "templates/thruput-starter/thruput.toml",
+        "templates/thruput-starter/build.rs",
+        "templates/thruput-starter/Cargo.lock",
+        "templates/thruput-starter/Cargo.toml.tmpl",
+        "templates/thruput-starter/gitignore",
+    ] {
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.trim().replace('\\', "/") == expected),
+            "package is missing {expected}:\n{listing}"
+        );
     }
 }
 
@@ -292,6 +392,50 @@ fn generated_projects_pass_cargo_test() {
             .expect("run cargo test in the generated project");
 
         assert!(status.success(), "`{template}` failed `cargo test`");
+    }
+}
+
+/// Generate the Thruput template and run its full check set.
+///
+/// Ignored by default. `cli.yml` runs every ignored test without the
+/// Thruput CLI installed, so a missing `thruput` binary prints a skip
+/// notice and passes instead of failing.
+#[test]
+#[ignore = "needs the thruput CLI; run with --ignored"]
+fn generated_thruput_project_passes_thruput_checks() {
+    let thruput_available = Command::new("thruput")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !thruput_available {
+        println!("skipping: `thruput` is not on PATH");
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = cougr(&[
+        "new",
+        "demo",
+        "--target",
+        "thruput",
+        "--path",
+        dir.path().to_str().expect("utf-8 temp path"),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let project = dir.path().join("demo");
+
+    for args in [
+        vec!["cargo", "test"],
+        vec!["thruput", "build"],
+        vec!["thruput", "test"],
+    ] {
+        let status = Command::new(args[0])
+            .args(&args[1..])
+            .current_dir(&project)
+            .status()
+            .unwrap_or_else(|err| panic!("run {}: {err}", args.join(" ")));
+        assert!(status.success(), "`{}` failed", args.join(" "));
     }
 }
 

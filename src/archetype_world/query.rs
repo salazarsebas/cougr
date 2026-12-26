@@ -7,13 +7,37 @@ use super::world::ArchetypeWorld;
 use crate::simple_world::EntityId;
 use soroban_sdk::{Env, Symbol, Vec};
 
+/// Identity tag for an `ArchetypeWorld` cache binding.
+///
+/// Uses the in-memory world address plus structural state. The address
+/// distinguishes simultaneously live worlds, while `version` and
+/// `next_entity_id` detect changes at that address. If a world is dropped and
+/// another world reuses its address with matching structural state, the tags
+/// can collide. This is an in-memory cache only, not a durable world identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ArchetypeWorldTag {
+    ptr: usize,
+    version: u64,
+    next_entity_id: u32,
+}
+
+impl ArchetypeWorldTag {
+    fn from_world(world: &ArchetypeWorld) -> Self {
+        Self {
+            ptr: world as *const ArchetypeWorld as usize,
+            version: world.version(),
+            next_entity_id: world.next_entity_id(),
+        }
+    }
+}
+
 /// Cached archetype query with version-based invalidation.
 ///
 /// Caches query results and re-executes only when the world version changes.
 /// Follows the same pattern as `SimpleQueryCache` from `src/query.rs`.
 pub struct ArchetypeQueryCache {
     query: ArchetypeQuery,
-    cached_version: u64,
+    cached_tag: Option<ArchetypeWorldTag>,
     cached_results: Option<Vec<EntityId>>,
 }
 
@@ -207,7 +231,7 @@ impl Default for ArchetypeQueryBuilder {
 #[derive(Debug, Clone)]
 pub struct ArchetypeQueryState {
     query: ArchetypeQuery,
-    cached_version: u64,
+    cached_tag: Option<ArchetypeWorldTag>,
     cached_results: Option<Vec<EntityId>>,
 }
 
@@ -215,27 +239,34 @@ impl ArchetypeQueryState {
     pub fn new(query: ArchetypeQuery) -> Self {
         Self {
             query,
-            cached_version: u64::MAX,
+            cached_tag: None,
             cached_results: None,
         }
     }
 
     pub fn execute(&mut self, world: &ArchetypeWorld, env: &Env) -> Vec<EntityId> {
-        if self.cached_version == world.version() {
+        let tag = ArchetypeWorldTag::from_world(world);
+        if self.cached_tag == Some(tag) {
             if let Some(results) = &self.cached_results {
                 return results.clone();
             }
         }
 
         let results = self.query.execute(world, env);
-        self.cached_version = world.version();
+        self.cached_tag = Some(tag);
         self.cached_results = Some(results.clone());
         results
     }
 
     pub fn invalidate(&mut self) {
-        self.cached_version = u64::MAX;
+        self.cached_tag = None;
         self.cached_results = None;
+    }
+
+    /// Check whether the cache matches this specific world instance.
+    pub fn is_valid_for(&self, world: &ArchetypeWorld) -> bool {
+        self.cached_tag == Some(ArchetypeWorldTag::from_world(world))
+            && self.cached_results.is_some()
     }
 }
 
@@ -244,7 +275,7 @@ impl ArchetypeQueryCache {
     pub fn new(required: alloc::vec::Vec<Symbol>) -> Self {
         Self {
             query: ArchetypeQuery::new().with_components(&required),
-            cached_version: u64::MAX,
+            cached_tag: None,
             cached_results: None,
         }
     }
@@ -252,29 +283,36 @@ impl ArchetypeQueryCache {
     pub fn from_query(query: ArchetypeQuery) -> Self {
         Self {
             query,
-            cached_version: u64::MAX,
+            cached_tag: None,
             cached_results: None,
         }
     }
 
     /// Execute the query, using cached results if the world hasn't changed.
     pub fn execute(&mut self, world: &ArchetypeWorld, env: &Env) -> Vec<EntityId> {
-        if self.cached_version == world.version() {
+        let tag = ArchetypeWorldTag::from_world(world);
+        if self.cached_tag == Some(tag) {
             if let Some(ref results) = self.cached_results {
                 return results.clone();
             }
         }
 
         let results = self.query.execute(world, env);
-        self.cached_version = world.version();
+        self.cached_tag = Some(tag);
         self.cached_results = Some(results.clone());
         results
     }
 
     /// Force cache invalidation.
     pub fn invalidate(&mut self) {
-        self.cached_version = u64::MAX;
+        self.cached_tag = None;
         self.cached_results = None;
+    }
+
+    /// Check whether the cache matches this specific world instance.
+    pub fn is_valid_for(&self, world: &ArchetypeWorld) -> bool {
+        self.cached_tag == Some(ArchetypeWorldTag::from_world(world))
+            && self.cached_results.is_some()
     }
 
     pub fn query(&self) -> &ArchetypeQuery {
@@ -385,6 +423,72 @@ mod tests {
         // After invalidation, should re-execute
         let results = cache.execute(&world, &env);
         assert_eq!(results.len(), 1);
+    }
+
+    #[test]
+    fn test_archetype_query_cache_version_zero_and_invalidation() {
+        let env = Env::default();
+        let world = ArchetypeWorld::new(&env);
+        let mut cache = ArchetypeQueryCache::new(alloc::vec![symbol_short!("pos")]);
+
+        assert!(!cache.is_valid_for(&world));
+        assert!(cache.execute(&world, &env).is_empty());
+        assert!(cache.is_valid_for(&world));
+
+        cache.invalidate();
+        assert!(!cache.is_valid_for(&world));
+        assert!(cache.execute(&world, &env).is_empty());
+        assert!(cache.is_valid_for(&world));
+
+        let mut populated_world = ArchetypeWorld::new(&env);
+        let entity = populated_world.spawn_entity();
+        populated_world.add_component(
+            entity,
+            symbol_short!("pos"),
+            Bytes::from_array(&env, &[1]),
+            &env,
+        );
+        assert_eq!(cache.execute(&populated_world, &env).len(), 1);
+        cache.invalidate();
+
+        assert_eq!(world.version(), 0);
+        assert!(!cache.is_valid_for(&world));
+        assert!(cache.execute(&world, &env).is_empty());
+        assert!(cache.is_valid_for(&world));
+    }
+
+    #[test]
+    fn test_archetype_query_cache_rebinds_to_world_at_same_version() {
+        let env = Env::default();
+        let mut matching_world = ArchetypeWorld::new(&env);
+        let matching_entity = matching_world.spawn_entity();
+        matching_world.add_component(
+            matching_entity,
+            symbol_short!("pos"),
+            Bytes::from_array(&env, &[1]),
+            &env,
+        );
+
+        let mut non_matching_world = ArchetypeWorld::new(&env);
+        let other_entity = non_matching_world.spawn_entity();
+        non_matching_world.add_component(
+            other_entity,
+            symbol_short!("vel"),
+            Bytes::from_array(&env, &[2]),
+            &env,
+        );
+        assert_eq!(matching_world.version(), non_matching_world.version());
+
+        let mut cache = ArchetypeQueryCache::new(alloc::vec![symbol_short!("pos")]);
+        let first = cache.execute(&matching_world, &env);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first.get(0), Some(matching_entity));
+        assert!(!cache.is_valid_for(&non_matching_world));
+
+        let second = cache.execute(&non_matching_world, &env);
+        assert!(second.is_empty());
+        assert!(cache.is_valid_for(&non_matching_world));
+        assert!(cache.execute(&non_matching_world, &env).is_empty());
     }
 
     #[test]

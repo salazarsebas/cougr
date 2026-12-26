@@ -71,11 +71,13 @@ pub fn inspect_entity(
 }
 
 /// Inspect the entire world, returning a high-level summary.
-pub fn inspect_world(world: &SimpleWorld, _env: &Env) -> WorldSummary {
+pub fn inspect_world(world: &SimpleWorld, env: &Env) -> WorldSummary {
+    let startup_marker = if world.has_startup_marker(env) { 1 } else { 0 };
+    let table_entries = world.components.len().saturating_sub(startup_marker);
     WorldSummary {
         entity_count: world.entity_components.len(),
-        total_components: world.components.len() + world.sparse_components.len(),
-        table_entries: world.components.len(),
+        total_components: table_entries + world.sparse_components.len(),
+        table_entries,
         sparse_entries: world.sparse_components.len(),
         version: world.version(),
         next_entity_id: world.next_entity_id,

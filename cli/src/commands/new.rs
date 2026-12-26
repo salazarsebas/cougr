@@ -9,9 +9,21 @@ use std::path::Path;
 
 use crate::error::CliError;
 use crate::name::ProjectName;
-use crate::template::{RenderedFile, Template, TurnBasedConfig};
+use crate::template::{RenderedFile, Target, Template, TurnBasedConfig};
 
-pub fn run(raw_name: &str, template: Template, parent: Option<&Path>) -> Result<(), CliError> {
+pub fn run(
+    raw_name: &str,
+    template: Template,
+    target: Target,
+    parent: Option<&Path>,
+) -> Result<(), CliError> {
+    if template.target() != target {
+        return Err(CliError::TemplateTargetMismatch {
+            template: template.id(),
+            target: target.id(),
+            template_target: template.target().id(),
+        });
+    }
     run_with_config(raw_name, template, None, parent)
 }
 
@@ -55,7 +67,9 @@ fn run_with_config(
 
     // Non-fatal environment advisory: warn before writing the project tree so
     // usage errors (bad name, target exists) stay free of doctor output.
-    super::doctor::run_as_warning();
+    if template.target() == Target::Soroban {
+        super::doctor::run_as_warning();
+    }
 
     let files = match config {
         Some(config) => template.render_with_config(&name, Some(config))?,
@@ -113,18 +127,36 @@ fn report_success(
         println!("    {}", file.path);
     }
     println!();
-    println!("{}", next_steps(target, crate_name, has_path));
+    println!(
+        "{}",
+        next_steps(target, crate_name, has_path, template.target())
+    );
     println!();
-    println!("`stellar contract build` needs the Stellar CLI and the wasm32v1-none target:");
-    println!("  rustup target add wasm32v1-none");
-    println!("  cargo install --locked stellar-cli");
+    match template.target() {
+        Target::Soroban => {
+            println!(
+                "`stellar contract build` needs the Stellar CLI and the wasm32v1-none target:"
+            );
+            println!("  rustup target add wasm32v1-none");
+            println!("  cargo install --locked stellar-cli");
+        }
+        Target::Thruput => {
+            println!("`thruput build` and `thruput test` need the Thruput CLI:");
+            println!("  cargo install thruput --locked --version 0.49.1");
+        }
+    }
 }
 
-pub(crate) fn next_steps(target: &Path, crate_name: &str, has_path: bool) -> String {
+pub(crate) fn next_steps(target: &Path, crate_name: &str, has_path: bool, chain: Target) -> String {
     let cd_target = format_cd_path(target, crate_name, has_path);
-    format!(
-        "Next steps:\n  cd {cd_target}\n  cargo test                # run the GameHarness test suite\n  stellar contract build    # compile the contract to WASM"
-    )
+    match chain {
+        Target::Soroban => format!(
+            "Next steps:\n  cd {cd_target}\n  cargo test                # run the GameHarness test suite\n  stellar contract build    # compile the contract to WASM"
+        ),
+        Target::Thruput => format!(
+            "Next steps:\n  cd {cd_target}\n  cargo test     # run the native test suite\n  thruput build  # compile the contract to an RV32 artifact\n  thruput test   # run the same checks in the guest"
+        ),
+    }
 }
 
 pub(crate) fn format_cd_path(target: &Path, crate_name: &str, has_path: bool) -> String {
@@ -189,7 +221,7 @@ mod tests {
     #[test]
     fn generates_the_canonical_layout_on_disk() {
         let dir = tempdir();
-        run("demo", Template::Starter, Some(dir.path())).unwrap();
+        run("demo", Template::Starter, Target::Soroban, Some(dir.path())).unwrap();
 
         let project = dir.path().join("demo");
         for expected in [
@@ -208,7 +240,13 @@ mod tests {
     #[test]
     fn substitutes_the_project_name_into_the_manifest_and_lib() {
         let dir = tempdir();
-        run("tower-siege", Template::TurnBased, Some(dir.path())).unwrap();
+        run(
+            "tower-siege",
+            Template::TurnBased,
+            Target::Soroban,
+            Some(dir.path()),
+        )
+        .unwrap();
 
         let project = dir.path().join("tower-siege");
         let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
@@ -224,7 +262,7 @@ mod tests {
         let dir = tempdir();
         fs::create_dir(dir.path().join("demo")).unwrap();
 
-        let err = run("demo", Template::Starter, Some(dir.path())).unwrap_err();
+        let err = run("demo", Template::Starter, Target::Soroban, Some(dir.path())).unwrap_err();
         assert!(matches!(err, CliError::TargetExists { is_file: false, .. }));
         let msg = err.to_string();
         assert!(
@@ -243,7 +281,7 @@ mod tests {
         let dir = tempdir();
         fs::write(dir.path().join("demo"), b"artifact").unwrap();
 
-        let err = run("demo", Template::Starter, Some(dir.path())).unwrap_err();
+        let err = run("demo", Template::Starter, Target::Soroban, Some(dir.path())).unwrap_err();
         assert!(matches!(err, CliError::TargetExists { is_file: true, .. }));
         let msg = err.to_string();
         assert!(msg.contains("file"), "message should say 'file': {msg}");
@@ -262,7 +300,13 @@ mod tests {
     #[test]
     fn rejects_an_invalid_name_before_touching_the_filesystem() {
         let dir = tempdir();
-        let err = run("../escape", Template::Starter, Some(dir.path())).unwrap_err();
+        let err = run(
+            "../escape",
+            Template::Starter,
+            Target::Soroban,
+            Some(dir.path()),
+        )
+        .unwrap_err();
 
         assert!(matches!(err, CliError::InvalidName { .. }));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -275,9 +319,10 @@ mod tests {
             Template::TurnBased,
             Template::HiddenInfo,
             Template::SessionAuth,
+            Template::Checkpoint,
         ] {
             let dir = tempdir();
-            run("demo", template, Some(dir.path())).unwrap();
+            run("demo", template, Target::Soroban, Some(dir.path())).unwrap();
             let project = dir.path().join("demo");
 
             let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
@@ -297,10 +342,70 @@ mod tests {
     }
 
     #[test]
+    fn generates_the_thruput_layout_on_disk() {
+        let dir = tempdir();
+        run(
+            "demo",
+            Template::ThruputStarter,
+            Target::Thruput,
+            Some(dir.path()),
+        )
+        .unwrap();
+
+        let project = dir.path().join("demo");
+        for expected in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "README.md",
+            ".gitignore",
+            "rust-toolchain.toml",
+            "thruput.toml",
+            ".cargo/config.toml",
+            ".cargo/contract.toml",
+            "build.rs",
+            "src/lib.rs",
+            "src/main.rs",
+            "src/implementation.rs",
+            "tests/test.rs",
+            "tests/test_rv32.rs",
+            "tests/common/mod.rs",
+        ] {
+            assert!(project.join(expected).is_file(), "missing {expected}");
+        }
+        let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("name = \"demo\""));
+        assert!(manifest.contains("thruput-sdk = { version = \"=0.67.0\" }"));
+    }
+
+    #[test]
+    fn a_soroban_template_with_thruput_target_is_a_usage_error() {
+        let dir = tempdir();
+        let err = run(
+            "demo",
+            Template::TurnBased,
+            Target::Thruput,
+            Some(dir.path()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, CliError::TemplateTargetMismatch { .. }));
+        assert!(!dir.path().join("demo").exists());
+    }
+
+    #[test]
+    fn thruput_next_steps_name_the_thruput_cli() {
+        let dir = tempdir();
+        let target = dir.path().join("my-game");
+        let text = next_steps(&target, "my-game", false, Target::Thruput);
+        assert!(text.contains("thruput build"), "{text}");
+        assert!(text.contains("thruput test"), "{text}");
+        assert!(!text.contains("stellar"), "{text}");
+    }
+
+    #[test]
     fn next_steps_without_path_uses_bare_crate_name() {
         let dir = tempdir();
         let target = dir.path().join("my-game");
-        let text = next_steps(&target, "my-game", false);
+        let text = next_steps(&target, "my-game", false, Target::Soroban);
         assert!(
             text.contains("  cd my-game\n"),
             "expected 'cd my-game' without --path, got:\n{text}"
@@ -311,7 +416,7 @@ mod tests {
     fn next_steps_with_path_uses_target_path() {
         let dir = tempdir();
         let target = dir.path().join("my-game");
-        let text = next_steps(&target, "my-game", true);
+        let text = next_steps(&target, "my-game", true, Target::Soroban);
         let expected = format!("  cd {}\n", target.display());
         assert!(
             text.contains(&expected),
@@ -324,7 +429,7 @@ mod tests {
         let dir = tempdir();
         let space_dir = dir.path().join("my games");
         let target = space_dir.join("my-game");
-        let text = next_steps(&target, "my-game", true);
+        let text = next_steps(&target, "my-game", true, Target::Soroban);
         let expected = format!("  cd \"{}\"\n", target.display());
         assert!(
             text.contains(&expected),
@@ -335,7 +440,7 @@ mod tests {
     #[test]
     fn next_steps_with_relative_path_under_cwd() {
         let rel_target = Path::new("sub/my-game");
-        let text = next_steps(rel_target, "my-game", true);
+        let text = next_steps(rel_target, "my-game", true, Target::Soroban);
         let expected = format!("  cd {}\n", Path::new("sub").join("my-game").display());
         assert!(
             text.contains(&expected),
@@ -346,7 +451,7 @@ mod tests {
     #[test]
     fn next_steps_with_relative_path_containing_space() {
         let rel_target = Path::new("my games/my-game");
-        let text = next_steps(rel_target, "my-game", true);
+        let text = next_steps(rel_target, "my-game", true, Target::Soroban);
         let expected = format!(
             "  cd \"{}\"\n",
             Path::new("my games").join("my-game").display()

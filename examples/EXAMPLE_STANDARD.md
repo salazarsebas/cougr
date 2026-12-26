@@ -239,11 +239,36 @@ The following table maps each canonical example to its primary Cougr APIs:
 
 > **Note:** All `circuits::*` functions return a `GameCircuitSpec` and are currently considered **Experimental** (matching the `CHANGELOG.md`).
 
----
+## 9. Contract Entrypoint Authorization Check
+
+`cougr check` scans Rust files under each example's `src/` directory for
+public functions inside `#[contractimpl]` blocks that accept an `Address` and
+write contract state without authorizing the address. It recognizes direct
+Soroban storage `set`, `remove`, and `extend_ttl` calls, `save_to_instance` and
+common world/state save helpers, and calls between methods in the same contract
+implementation. This check is a warning in `cougr check`; the same finding fails
+the corresponding criterion in `cougr check --verified`.
+
+For an intentional permissionless write, put a reasoned comment immediately
+above the entrypoint or inside its body:
+
+```rust
+// cougr:allow-unauthenticated: anyone may advance the public tick
+pub fn crank(env: Env, player: Address) {
+    // ...
+}
+```
+
+This is a source-level heuristic, not a proof of authorization. It does not
+expand macros or follow arbitrary helpers across modules or contract
+implementations, and it recognizes `Address` by its final type name, so aliases
+may be missed. Indirect writes through helpers without recognizable world/state
+save names may also be missed. Findings can be reviewed and waived with the
+reasoned comment above.
 
 ---
 
-## 9. Preview Image
+## 10. Preview Image
 
 Every canonical example must have a `preview.svg` checked into its directory. This image is displayed in the examples gallery and must represent the actual game state, not a placeholder or hand-drawn mockup.
 
@@ -318,6 +343,7 @@ Copy this checklist into a follow-up cleanup issue for each example:
 - [ ] No committed `.wasm` artifacts
 - [ ] `Cargo.lock` committed
 - [ ] `Cargo.toml` has no unused dependencies or wildcard versions
+- [ ] Public contract entrypoints authorize addresses before state writes, or carry a reasoned `cougr:allow-unauthenticated` comment
 
 ### Preview image
 - [ ] `preview.svg` present in the example directory

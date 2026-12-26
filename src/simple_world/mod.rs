@@ -18,6 +18,12 @@ pub type EntityId = u32;
 /// never issued by `spawn_entity`. This keeps queue handles distinguishable
 /// from real entity ids without a second id type.
 pub const MAX_ENTITY_ID: EntityId = u32::MAX / 2;
+pub(crate) const STARTUP_MARKER_ENTITY: EntityId = 0;
+pub(crate) const STARTUP_MARKER_COMPONENT: &str = "_cg_srun";
+
+pub(crate) fn startup_marker_symbol(env: &Env) -> Symbol {
+    Symbol::new(env, STARTUP_MARKER_COMPONENT)
+}
 
 /// Simplified game world optimized for Soroban on-chain storage.
 ///
@@ -138,6 +144,9 @@ impl SimpleWorld {
         data: Bytes,
         storage: ComponentStorage,
     ) {
+        if entity_id == STARTUP_MARKER_ENTITY {
+            return;
+        }
         self.version += 1;
         let was_in_table = self.has_component_in_table(entity_id, &component_type);
         let was_in_sparse = self.has_component_in_sparse(entity_id, &component_type);
@@ -192,6 +201,11 @@ impl SimpleWorld {
 
     /// Get a component's data, checking both Table and Sparse maps transparently.
     pub fn get_component(&self, entity_id: EntityId, component_type: &Symbol) -> Option<Bytes> {
+        if entity_id == STARTUP_MARKER_ENTITY
+            && component_type == &startup_marker_symbol(self.env())
+        {
+            return None;
+        }
         self.components
             .get((entity_id, component_type.clone()))
             .or_else(|| {
@@ -202,6 +216,11 @@ impl SimpleWorld {
 
     /// Remove a component from both Table and Sparse maps transparently.
     pub fn remove_component(&mut self, entity_id: EntityId, component_type: &Symbol) -> bool {
+        if entity_id == STARTUP_MARKER_ENTITY
+            && component_type == &startup_marker_symbol(self.env())
+        {
+            return false;
+        }
         self.version += 1;
         let removed = self
             .components
@@ -238,6 +257,11 @@ impl SimpleWorld {
 
     /// Check if an entity has a component in either Table or Sparse storage.
     pub fn has_component(&self, entity_id: EntityId, component_type: &Symbol) -> bool {
+        if entity_id == STARTUP_MARKER_ENTITY
+            && component_type == &startup_marker_symbol(self.env())
+        {
+            return false;
+        }
         self.has_component_in_table(entity_id, component_type)
             || self.has_component_in_sparse(entity_id, component_type)
     }
@@ -435,6 +459,9 @@ impl SimpleWorld {
     }
 
     pub fn despawn_entity(&mut self, entity_id: EntityId) {
+        if entity_id == STARTUP_MARKER_ENTITY {
+            return;
+        }
         self.version += 1;
         if let Some(types) = self.entity_components.get(entity_id) {
             for i in 0..types.len() {
@@ -447,6 +474,23 @@ impl SimpleWorld {
             }
         }
         self.entity_components.remove(entity_id);
+    }
+
+    pub(crate) fn has_startup_marker(&self, env: &Env) -> bool {
+        self.components
+            .contains_key((STARTUP_MARKER_ENTITY, startup_marker_symbol(env)))
+    }
+
+    pub(crate) fn set_startup_marker(&mut self, env: &Env) {
+        if self.has_startup_marker(env) {
+            return;
+        }
+        // This lifecycle metadata is outside indexed ECS state, so it must not
+        // invalidate gameplay query caches or change debug snapshot versions.
+        self.components.set(
+            (STARTUP_MARKER_ENTITY, startup_marker_symbol(env)),
+            Bytes::new(env),
+        );
     }
 
     // ─── Soroban instance-storage persistence ─────────────────────────────────

@@ -1,6 +1,6 @@
 //! The embedded template layer.
 //!
-//! The four templates are derived from the canonical examples named in
+//! The Soroban templates are derived from the canonical examples named in
 //! `examples/EXAMPLE_STANDARD.md` and are compiled into the binary with
 //! `rust-embed`, so `cougr new` works with no network access and no checkout of
 //! this repository.
@@ -73,6 +73,26 @@ impl TurnBasedConfig {
     }
 }
 
+/// Which chain a generated project targets. Soroban on Stellar testnet is
+/// the default and stays Cougr's primary target. Thruput is SDF's technology
+/// preview on its own FutureNet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Target {
+    /// Soroban contract on Stellar testnet.
+    Soroban,
+    /// Thruput contract on FutureNet.
+    Thruput,
+}
+
+impl Target {
+    pub fn id(self) -> &'static str {
+        match self {
+            Target::Soroban => "soroban",
+            Target::Thruput => "thruput",
+        }
+    }
+}
+
 /// A curated starting point, each backed by one canonical example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Template {
@@ -84,6 +104,11 @@ pub enum Template {
     HiddenInfo,
     /// Approve a session once, then play without wallet prompts (from `session_arena`).
     SessionAuth,
+    /// Simulate off chain, commit a state hash and score on chain, dispute window.
+    Checkpoint,
+    /// Spawn entities and move them around a 2D world on Thruput
+    /// (from `thruput/spawn_and_move`). Only with `--target thruput`.
+    ThruputStarter,
 }
 
 impl Template {
@@ -94,6 +119,8 @@ impl Template {
             Template::TurnBased => "turn-based",
             Template::HiddenInfo => "hidden-info",
             Template::SessionAuth => "session-auth",
+            Template::Checkpoint => "checkpoint",
+            Template::ThruputStarter => "thruput-starter",
         }
     }
 
@@ -104,6 +131,8 @@ impl Template {
             Template::TurnBased => "tic_tac_toe",
             Template::HiddenInfo => "hidden_hand",
             Template::SessionAuth => "session_arena",
+            Template::Checkpoint => "pong",
+            Template::ThruputStarter => "thruput/spawn_and_move",
         }
     }
 
@@ -114,6 +143,18 @@ impl Template {
             Template::TurnBased => "a two-player turn-based board game on Soroban",
             Template::HiddenInfo => "a hidden-information game with ZK-verified deals on Soroban",
             Template::SessionAuth => "a session-key game loop with no per-move wallet prompts",
+            Template::Checkpoint => {
+                "simulate off chain, checkpoint a state hash and score on Soroban"
+            }
+            Template::ThruputStarter => "spawn entities and move them around a 2D world on Thruput",
+        }
+    }
+
+    /// The chain this template generates a project for.
+    pub fn target(self) -> Target {
+        match self {
+            Template::ThruputStarter => Target::Thruput,
+            _ => Target::Soroban,
         }
     }
 
@@ -202,11 +243,21 @@ fn output_path(relative: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [Template; 4] = [
+    const ALL: [Template; 6] = [
         Template::Starter,
         Template::TurnBased,
         Template::HiddenInfo,
         Template::SessionAuth,
+        Template::Checkpoint,
+        Template::ThruputStarter,
+    ];
+
+    const SOROBAN: [Template; 5] = [
+        Template::Starter,
+        Template::TurnBased,
+        Template::HiddenInfo,
+        Template::SessionAuth,
+        Template::Checkpoint,
     ];
 
     /// Truncate a semver string to its `major.minor` prefix.
@@ -233,9 +284,9 @@ mod tests {
     }
 
     #[test]
-    fn every_template_ships_the_canonical_layout() {
+    fn every_soroban_template_ships_the_canonical_layout() {
         let name = ProjectName::parse("demo").unwrap();
-        for template in ALL {
+        for template in SOROBAN {
             let paths: Vec<_> = template
                 .render(&name)
                 .unwrap()
@@ -278,7 +329,7 @@ mod tests {
     #[test]
     fn generated_manifests_use_the_published_crate() {
         let name = ProjectName::parse("my-game").unwrap();
-        for template in ALL {
+        for template in SOROBAN {
             let manifest = template
                 .render(&name)
                 .unwrap()
@@ -305,7 +356,7 @@ mod tests {
     #[test]
     fn generated_tests_use_the_game_harness() {
         let name = ProjectName::parse("demo").unwrap();
-        for template in ALL {
+        for template in SOROBAN {
             let test = template
                 .render(&name)
                 .unwrap()
@@ -333,10 +384,78 @@ mod tests {
     }
 
     #[test]
+    fn thruput_template_ships_the_generated_files() {
+        let name = ProjectName::parse("demo").unwrap();
+        let files = Template::ThruputStarter.render(&name).unwrap();
+        let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+        for required in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "README.md",
+            ".gitignore",
+            "rust-toolchain.toml",
+            "thruput.toml",
+            ".cargo/config.toml",
+            ".cargo/contract.toml",
+            "build.rs",
+            "src/lib.rs",
+            "src/main.rs",
+            "src/implementation.rs",
+            "tests/test.rs",
+            "tests/test_rv32.rs",
+            "tests/common/mod.rs",
+        ] {
+            assert!(
+                paths.contains(&required),
+                "missing {required} (has {paths:?})"
+            );
+        }
+        let manifest = files.iter().find(|f| f.path == "Cargo.toml").unwrap();
+        assert!(manifest.contents.contains("name = \"demo\""));
+        assert!(
+            manifest
+                .contents
+                .contains("thruput-sdk = { version = \"=0.67.0\" }"),
+            "thruput-sdk must stay exactly pinned: {}",
+            manifest.contents
+        );
+        for banned in ["cougr-core", "soroban-sdk", "git ="] {
+            assert!(
+                !manifest.contents.contains(banned),
+                "thruput manifest must not contain {banned}"
+            );
+        }
+        assert!(!manifest.contents.contains("[build-dependencies]"));
+        let lock = files.iter().find(|f| f.path == "Cargo.lock").unwrap();
+        assert!(lock.contents.contains("name = \"demo\""));
+        assert!(!lock.contents.contains("spawn-and-move"));
+        let gitignore = files.iter().find(|f| f.path == ".gitignore").unwrap();
+        assert!(gitignore.contents.contains("/target/"));
+        assert!(gitignore.contents.contains("*.elf"));
+    }
+
+    #[test]
+    fn template_targets_are_stable() {
+        for template in SOROBAN {
+            assert_eq!(template.target(), Target::Soroban);
+        }
+        assert_eq!(Template::ThruputStarter.target(), Target::Thruput);
+        assert_eq!(Target::Soroban.id(), "soroban");
+        assert_eq!(Target::Thruput.id(), "thruput");
+    }
+
+    #[test]
     fn template_ids_are_stable() {
         assert_eq!(
             ALL.map(Template::id),
-            ["starter", "turn-based", "hidden-info", "session-auth"]
+            [
+                "starter",
+                "turn-based",
+                "hidden-info",
+                "session-auth",
+                "checkpoint",
+                "thruput-starter"
+            ]
         );
     }
 }

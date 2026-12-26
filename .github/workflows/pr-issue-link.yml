@@ -22,8 +22,9 @@ concurrency:
 jobs:
   check-issue-link:
     name: Closing-issue reference
-    # The maintainer may open PRs with no linked issue, so the check skips them.
-    if: github.event.pull_request.user.login != 'salazarsebas'
+    # The maintainer may open PRs with no linked issue, and dependency bots never
+    # have one, so the check skips both.
+    if: github.event.pull_request.user.login != 'salazarsebas' && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     # -----------------------------------------------------------------------
     # Design decision: this is a VISIBILITY check, not a hard merge gate.

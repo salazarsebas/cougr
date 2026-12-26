@@ -14,7 +14,7 @@ cargo test
 ## `cougr new`
 
 ```
-cougr new <NAME> [--template <TEMPLATE>] [--path <DIR>]
+cougr new <NAME> [--template <TEMPLATE>] [--target <TARGET>] [--path <DIR>]
 ```
 
 Scaffolds a Soroban contract crate wired to `cougr-core`, following the
@@ -26,7 +26,23 @@ Scaffolds a Soroban contract crate wired to `cougr-core`, following the
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--template`, `-t` | `starter` | Which starting point to generate |
+| `--target` | `soroban` | Which chain to generate for: `soroban` or `thruput` |
 | `--path` | current directory | Where to create the project directory |
+
+Stellar testnet stays the default. `--target thruput` generates a Cougr-style
+game for Thruput, SDF's technology preview on its own FutureNet:
+
+```bash
+cougr new my-game --target thruput
+cd my-game
+cargo test
+thruput build
+thruput test
+```
+
+That needs the Thruput CLI: `cargo install thruput --locked --version 0.49.1`.
+Soroban templates only work with `--target soroban`, and the Thruput template
+only works with `--target thruput`. Mixing them is a usage error.
 
 ### Templates
 
@@ -39,6 +55,8 @@ same code the framework's own reference projects run.
 | `turn-based` | `examples/tic_tac_toe` | Two players alternating on a board, with rich `Address`/`Vec` components |
 | `hidden-info` | `examples/hidden_hand` | Hidden hands verified with Groth16 proofs via `circuits::hidden_cards` |
 | `session-auth` | `examples/session_arena` | Approve a session once, play without wallet prompts, fall back to owner auth on expiry |
+| `checkpoint` | `examples/pong` | Simulate off chain, commit a state hash and score on chain, with a dispute window |
+| `thruput-starter` | `examples/thruput/spawn_and_move` | Spawn entities and move them around a 2D world on Thruput, with `--target thruput` |
 
 Templates are embedded in the binary at compile time, so `cougr new` works
 offline.
@@ -80,11 +98,21 @@ second add reports the files that would have been written. Pieces and their
 descriptions are defined in [`pieces/pieces.toml`](pieces/pieces.toml) and are
 embedded in the CLI binary for offline use.
 
+## `cougr check`
+
+Repository checks include a warning for public `#[contractimpl]` functions that
+accept an `Address`, write state, and do not authorize the relevant address
+parameter. The check also runs as a criterion in `cougr check --verified`. For
+an intentional permissionless entrypoint, add
+`// cougr:allow-unauthenticated: <reason>` above the function or inside its
+body. The source-level heuristic and its limits are documented in
+[`EXAMPLE_STANDARD.md`](../examples/EXAMPLE_STANDARD.md#9-contract-entrypoint-authorization-check).
+
 ## Development
 
 ```bash
 cargo test -p cougr-cli                 # unit and CLI tests
-cargo test -p cougr-cli -- --ignored    # generate all 4 templates and cargo test each
+cargo test -p cougr-cli -- --ignored    # generate the templates and test each
 ```
 
 Template sources live in [`templates/`](templates/). Files there use two naming

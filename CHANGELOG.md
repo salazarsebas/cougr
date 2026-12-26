@@ -92,10 +92,29 @@
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
   `1..=max_guardians` before persisting account configuration.
+- **Beta account storage layout.** `RecoverableAccount` now persists the
+  current owner under the `rcv_owner` key, keyed by the immutable account
+  identity. `owner(&Env)` returns that owner and falls back to the account
+  identity when the key is absent, preserving reads for accounts created
+  before this key existed.
 
 ### Added
 
 - **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
+- **Query cache validation in `cougr_core`.** Added `is_valid_for` to
+  `SimpleQueryState`, `SimpleQueryCache`, `ArchetypeQueryState`, and
+  `ArchetypeQueryCache` so cached query results can be checked against the
+  current world identity and query state.
+
+- **Automatic empty-archetype pruning and `ArchetypeWorld::compact` in `cougr_core`** -
+  `ArchetypeWorld` now automatically removes empty archetypes from both
+  `archetypes` and `archetype_index` when the last entity leaves via
+  `despawn_entity`, `remove_component`, or the move path of `add_component`,
+  while keeping archetype IDs monotonically increasing (using checked
+  arithmetic) and never reused. Added `ArchetypeWorld::compact` to remove any
+  legacy empty archetypes from worlds saved before automatic pruning without
+  changing the `Archetype` or `ArchetypeWorld` XDR layouts. (#587)
+
 - **Explicit BN254 Fr conversion helpers in `zk::experimental`.**
   `field_u64_to_scalar` encodes a `u64` canonically, `try_bytes32_to_scalar`
   rejects values at or above the modulus with `ZKError::InvalidScalar` for
