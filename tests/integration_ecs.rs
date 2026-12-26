@@ -3,6 +3,7 @@
 //! Tests full game-loop patterns: spawn -> add components -> run systems -> query -> verify.
 
 use cougr_core::scheduler::{ScheduleStage, SimpleScheduler, SystemConfig};
+use cougr_core::simple_world::MAX_ENTITY_ID;
 use cougr_core::{
     query::SimpleQueryCache, CommandQueue, ComponentStorage, GameApp, Plugin, SimpleWorld,
 };
@@ -475,6 +476,41 @@ fn test_command_queue_mixed_operations() {
 
     assert!(world.has_component(e1, &symbol_short!("new")));
     assert!(!world.has_component(e1, &symbol_short!("old")));
+}
+
+#[test]
+fn test_context_system_spawns_and_populates_via_commands() {
+    let env = Env::default();
+    let mut world = SimpleWorld::new(&env);
+    let mut scheduler = SimpleScheduler::new();
+
+    scheduler.add_context_system("spawn_bullets", |context| {
+        let env = context.env().clone();
+        let commands = context.commands();
+        let bullet = commands.spawn();
+        commands.add_component(
+            bullet,
+            symbol_short!("bullet"),
+            Bytes::from_array(&env, &[0xFF]),
+        );
+    });
+
+    scheduler
+        .run_stage(ScheduleStage::Update, &mut world, &env)
+        .unwrap();
+
+    let bullets = world.get_entities_with_component(&symbol_short!("bullet"), &env);
+    assert_eq!(bullets.len(), 1);
+    let bullet = bullets.get(0).unwrap();
+    assert_eq!(
+        world
+            .get_component(bullet, &symbol_short!("bullet"))
+            .unwrap()
+            .get(0),
+        Some(0xFF)
+    );
+    assert!(bullet <= MAX_ENTITY_ID);
+    assert_eq!(world.next_entity_id(), 2);
 }
 
 #[test]

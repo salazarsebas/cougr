@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`cougr_core::SimpleWorld::spawn_entity`** now stops at `MAX_ENTITY_ID` so the upper half of the `u32` id space can hold deferred `CommandQueue` handles. This only affects worlds that assign more than 2.1 billion entity ids.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now uses
   the `cougr.intent.v2` domain separator and binds
   `env.ledger().network_id()` directly after it, so an intent signed on one
@@ -99,6 +100,7 @@
 
 ### Added
 
+- **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
 - **Query cache validation in `cougr_core`.** Added `is_valid_for` to
   `SimpleQueryState`, `SimpleQueryCache`, `ArchetypeQueryState`, and
   `ArchetypeQueryCache` so cached query results can be checked against the
