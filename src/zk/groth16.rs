@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn test_bn254_fr_from_bytes_reduces_mod_r() {
-        // Pin down what the host does today (soroban-sdk 29.0.1), because
+        // Pin down what the host does today (soroban-sdk 30.1.0), because
         // it is the reason the canonical check above exists: from_bytes
         // does not reject values at or above r, it reduces them modulo r.
         // r decodes as 0 and r + 1 decodes as 1, so x and x + r are the
