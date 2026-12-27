@@ -34,7 +34,7 @@ struct Assets;
 pub const COUGR_CORE_VERSION: &str = "1.1";
 
 /// SDK required by the currently published `cougr-core` release. Keep this on
-/// 25 until a release of `cougr-core` requiring SDK 29 is published.
+/// 25 until a release of `cougr-core` requiring SDK 30 is published.
 pub const SOROBAN_SDK_VERSION: &str = "25.1.0";
 
 /// The studio export schema. This is the sole integration point for the
