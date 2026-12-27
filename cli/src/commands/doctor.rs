@@ -26,7 +26,7 @@ use std::process::Command;
 const MIN_RUST: &str = env!("CARGO_PKG_RUST_VERSION");
 
 /// Minimum `stellar` CLI version required by the current Soroban SDK.
-const MIN_STELLAR: (u64, u64, u64) = (25, 2, 0);
+const MIN_STELLAR: (u64, u64, u64) = (30, 0, 0);
 
 /// WASM compilation target required for Soroban contracts.
 const WASM_TARGET: &str = "wasm32v1-none";

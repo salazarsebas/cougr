@@ -94,7 +94,7 @@ enum Command {
     ///   - cargo (sanity check)
     ///   - Rust toolchain (>= 1.91.0, from Cargo.toml rust-version)
     ///   - wasm32v1-none target (required for Soroban contracts)
-    ///   - Stellar CLI (>= 25.2.0)
+    ///   - Stellar CLI (>= 30.0.0)
     ///
     /// Each failure prints the exact command to fix it. The command exits
     /// non-zero if any check fails.
