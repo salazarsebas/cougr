@@ -48,9 +48,9 @@ pub fn encode_verified_marker(env: &Env, verified_at: u64) -> Bytes {
 /// distinguish a missing timestamp from a genuine zero should use
 /// [`try_decode_verified_at`] instead, which returns `None` on short input.
 ///
-/// Malformed (short) `VerifiedMarker` components are therefore treated as if
-/// they carry a `verified_at` of `0`; [`cleanup_verified_system`] will keep
-/// them until the max-age for timestamp `0` is exceeded.
+/// Malformed (short) `VerifiedMarker` components are skipped by
+/// [`cleanup_verified_system`] and kept in storage indefinitely, regardless
+/// of `max_age`.  Use [`try_decode_verified_at`] to detect and handle them.
 pub fn decode_verified_at(data: &Bytes) -> u64 {
     try_decode_verified_at(data).unwrap_or(0)
 }

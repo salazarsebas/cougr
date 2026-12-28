@@ -99,6 +99,19 @@
 
 ### Added
 
+- **Fallible ZK component decoders and panic-free `decode_verified_at` in `cougr_core::zk`.**
+  `try_decode_commit_reveal(&Env, &Bytes) -> Option<(BytesN<32>, u64, bool)>` decodes
+  the documented CommitReveal layout (32-byte commitment, 8-byte big-endian deadline,
+  1-byte revealed flag; 41 bytes total) and returns `None` for any shorter input.
+  `try_decode_verified_at(&Bytes) -> Option<u64>` decodes the 8-byte big-endian
+  `verified_at` prefix and returns `None` for any shorter input, distinguishing genuine
+  zero timestamps from malformed data. `decode_verified_at` retains its existing public
+  signature but no longer panics: short input returns `0` instead of unwrapping.
+  Both systems (`commit_reveal_deadline_system`, `cleanup_verified_system`) skip
+  malformed components rather than panicking; skipped components stay in storage.
+  Both decoders are exported from `zk::stable`, `zk::experimental`, and the root `zk`
+  module. (#585)
+
 - **Query cache validation in `cougr_core`.** Added `is_valid_for` to
   `SimpleQueryState`, `SimpleQueryCache`, `ArchetypeQueryState`, and
   `ArchetypeQueryCache` so cached query results can be checked against the
