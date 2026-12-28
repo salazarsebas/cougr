@@ -232,7 +232,7 @@ Current fields:
 Every account lifecycle action publishes exactly one Soroban contract event
 under the `("COUGR", "acct", <kind>)` topic family, so wallets, frontends and
 indexers can observe account state changes without polling storage. The event
-structs live in `cougr_core::accounts::events` and use `#[contractevent]`,
+structs live in `cougr_core::accounts` and use `#[contractevent]`,
 matching `src/ecs_events.rs`.
 
 | Kind (third topic) | Emitted by | Data payload |

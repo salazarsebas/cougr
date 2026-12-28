@@ -99,7 +99,7 @@
 
 ### Added
 
-- **Account lifecycle events in `cougr_core::accounts::events`.** Sessions,
+- **Account lifecycle events in `cougr_core::accounts`.** Sessions,
   passkeys, devices and recovery now publish exactly one Soroban contract
   event per lifecycle action under the `("COUGR", "acct", <kind>)` topic
   family: `ContractAccount::create_session`/`revoke_session` publish
