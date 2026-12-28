@@ -56,7 +56,7 @@ thruput-sdk = { version = "=0.67.1", features = ["alloc"] }
 
 [target.'cfg(not(target_arch = "riscv32"))'.dependencies]
 thruput-sdk = { version = "=0.67.1", features = ["std"] }
-tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread"], optional = true }
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread"], optional = true }
 serde_json = { version = "1.0.157", optional = true }
 
 [target.'cfg(not(target_arch = "riscv32"))'.dependencies.thruput-json-rpc-client]
