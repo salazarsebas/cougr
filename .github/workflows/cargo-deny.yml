@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: cargo-deny check (workspace)
         uses: EmbarkStudios/cargo-deny-action@v2
@@ -38,7 +38,7 @@ jobs:
     outputs:
       manifests: ${{ steps.list.outputs.manifests }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - id: list
         name: List example Cargo.toml files
@@ -56,7 +56,7 @@ jobs:
       matrix:
         manifest: ${{ fromJson(needs.example-manifests.outputs.manifests) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: cargo-deny check (${{ matrix.manifest }})
         uses: EmbarkStudios/cargo-deny-action@v2
