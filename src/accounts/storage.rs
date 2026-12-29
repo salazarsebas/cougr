@@ -210,6 +210,7 @@ impl SessionStorage {
         let storage_key = Self::storage_key(env, account);
         env.storage().persistent().set(&storage_key, &new_keys);
         extend_account_ttl(env, &storage_key);
+        super::events::emit_session_renewed(env, account, key_id, new_expires_at);
         Ok(updated)
     }
 
@@ -239,6 +240,7 @@ impl SessionStorage {
                 env.storage().persistent().set(&storage_key, &new_keys);
                 extend_account_ttl(env, &storage_key);
             }
+            super::events::emit_session_cleanup(env, account, removed);
         }
 
         removed
@@ -557,5 +559,129 @@ mod tests {
             assert_eq!(SessionStorage::load_all(&env, &addr).len(), 1);
             assert!(env.storage().persistent().has(&storage_key));
         });
+    }
+
+    // ── Lifecycle events (#586) ────────────────────────────────────────────
+
+    #[test]
+    fn test_store_emits_no_events() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 1, 99999));
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 2, 99999));
+        });
+
+        // `store` is an upsert storage helper, not a lifecycle action.
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_renew_session_emits_renewed_event() {
+        use crate::accounts::events::AccountSessionRenewedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let key_id = env.as_contract(&contract_id, || {
+            let key = make_session_key(&env, 3, 1_000);
+            SessionStorage::store(&env, &addr, &key);
+            SessionStorage::renew_session(&env, &addr, &key.key_id, 9_000).unwrap();
+            key.key_id.clone()
+        });
+
+        let expected = [AccountSessionRenewedEvent {
+            kind: Symbol::new(&env, "session_renewed"),
+            account: addr.clone(),
+            key_id,
+            expires_at: 9_000,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_failed_renew_session_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let key = make_session_key(&env, 3, 1_000);
+            SessionStorage::store(&env, &addr, &key);
+            // New expiry is not in the future, so the renewal fails.
+            assert_eq!(
+                SessionStorage::renew_session(&env, &addr, &key.key_id, 0),
+                Err(AccountError::InvalidScope)
+            );
+        });
+
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_cleanup_expired_emits_summary_event() {
+        use crate::accounts::events::AccountSessionCleanupEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 1, 0));
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 2, 99999));
+            assert_eq!(SessionStorage::cleanup_expired(&env, &addr), 1);
+        });
+
+        let expected = [AccountSessionCleanupEvent {
+            kind: Symbol::new(&env, "session_cleanup"),
+            account: addr.clone(),
+            removed: 1,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_cleanup_expired_with_nothing_removed_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            SessionStorage::store(&env, &addr, &make_session_key(&env, 2, 99999));
+            assert_eq!(SessionStorage::cleanup_expired(&env, &addr), 0);
+        });
+
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_consume_authorized_session_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let key = make_session_key(&env, 5, 99999);
+            SessionStorage::store(&env, &addr, &key);
+            SessionStorage::consume_authorized_session(&env, &addr, &key.key_id).unwrap();
+        });
+
+        // Routine session usage is bookkeeping, not a lifecycle action.
+        assert!(env.events().all().events().is_empty());
     }
 }
