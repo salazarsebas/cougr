@@ -12,7 +12,7 @@ High-level overview of how Cougr is organized. For usage, see [README.md](README
 ├───────────┬───────────────┬──────────────────────────────────┤
 │  ECS      │  Accounts     │  Standards      │  ZK Proofs     │
 ├───────────┴───────────────┴─────────────────┴────────────────┤
-│  soroban-sdk 25.1.0  (no_std, WASM)                          │
+│  soroban-sdk 30.1.0  (no_std, WASM)                          │
 └──────────────────────────────────────────────────────────────┘
 ```
 

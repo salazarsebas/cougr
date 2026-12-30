@@ -30,6 +30,7 @@ pub(crate) mod contract;
 pub(crate) mod degradation;
 pub(crate) mod device_storage;
 pub(crate) mod error;
+pub(crate) mod events;
 pub(crate) mod intent;
 pub(crate) mod kernel;
 pub mod multi_device;
@@ -59,6 +60,17 @@ pub use contract::ContractAccount;
 #[allow(deprecated)]
 pub use degradation::{authorize_with_fallback, batch_or_sequential, require_capability};
 pub use error::AccountError;
+pub use events::{
+    emit_device_cleanup, emit_device_registered, emit_device_revoked, emit_passkey_registered,
+    emit_passkey_removed, emit_passkey_replaced, emit_recovery_approved, emit_recovery_cancelled,
+    emit_recovery_executed, emit_recovery_initiated, emit_session_cleanup, emit_session_created,
+    emit_session_renewed, emit_session_revoked, AccountDeviceCleanupEvent,
+    AccountDeviceRegisteredEvent, AccountDeviceRevokedEvent, AccountPasskeyRegisteredEvent,
+    AccountPasskeyRemovedEvent, AccountPasskeyReplacedEvent, AccountRecoveryApprovedEvent,
+    AccountRecoveryCancelledEvent, AccountRecoveryExecutedEvent, AccountRecoveryInitiatedEvent,
+    AccountSessionCleanupEvent, AccountSessionCreatedEvent, AccountSessionRenewedEvent,
+    AccountSessionRevokedEvent,
+};
 pub use kernel::AccountKernel;
 pub use multi_device::{DeviceKey, DeviceManager, DevicePolicy, MultiDeviceProvider};
 pub use recovery::{

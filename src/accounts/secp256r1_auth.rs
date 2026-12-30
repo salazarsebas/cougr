@@ -53,12 +53,15 @@ impl Secp256r1Storage {
     pub fn store(env: &Env, account: &Address, key: &Secp256r1Key) {
         let keys = Self::load_all(env, account);
         let mut new_keys: Vec<Secp256r1Key> = Vec::new(env);
+        let mut replaced_existing = false;
 
         // Remove existing key with same label if present
         for i in 0..keys.len() {
             if let Some(k) = keys.get(i) {
                 if k.label != key.label {
                     new_keys.push_back(k);
+                } else {
+                    replaced_existing = true;
                 }
             }
         }
@@ -66,6 +69,12 @@ impl Secp256r1Storage {
 
         let storage_key = Self::storage_key(env, account);
         env.storage().persistent().set(&storage_key, &new_keys);
+
+        if replaced_existing {
+            super::events::emit_passkey_replaced(env, account, &key.label);
+        } else {
+            super::events::emit_passkey_registered(env, account, &key.label);
+        }
     }
 
     /// Load all registered secp256r1 keys for an account.
@@ -100,6 +109,7 @@ impl Secp256r1Storage {
             } else {
                 env.storage().persistent().set(&storage_key, &new_keys);
             }
+            super::events::emit_passkey_removed(env, account, label);
         }
         found
     }
@@ -271,5 +281,108 @@ mod tests {
             let all = Secp256r1Storage::load_all(&env, &addr);
             assert_eq!(all.len(), 0);
         });
+    }
+
+    // ── Lifecycle events (#586) ────────────────────────────────────────────
+
+    #[test]
+    fn test_store_new_label_emits_registered_event() {
+        use crate::accounts::events::AccountPasskeyRegisteredEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let label = env.as_contract(&contract_id, || {
+            let key = make_key(&env, "passkey1", 1);
+            Secp256r1Storage::store(&env, &addr, &key);
+            key.label.clone()
+        });
+
+        let expected = [AccountPasskeyRegisteredEvent {
+            kind: Symbol::new(&env, "passkey_registered"),
+            account: addr.clone(),
+            label,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_store_same_label_emits_replaced_not_registered() {
+        use crate::accounts::events::AccountPasskeyReplacedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        // First store publishes `passkey_registered` in its own invocation.
+        env.as_contract(&contract_id, || {
+            Secp256r1Storage::store(&env, &addr, &make_key(&env, "passkey1", 1));
+        });
+
+        let label = env.as_contract(&contract_id, || {
+            let replacement = make_key(&env, "passkey1", 99);
+            Secp256r1Storage::store(&env, &addr, &replacement);
+            replacement.label.clone()
+        });
+
+        // Only the replacement invocation is asserted: it must publish
+        // `passkey_replaced`, never a second `passkey_registered`.
+        let expected = [AccountPasskeyReplacedEvent {
+            kind: Symbol::new(&env, "passkey_replaced"),
+            account: addr.clone(),
+            label,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_remove_passkey_emits_removed_event() {
+        use crate::accounts::events::AccountPasskeyRemovedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let label = {
+            let key = make_key(&env, "passkey1", 1);
+            env.as_contract(&contract_id, || {
+                Secp256r1Storage::store(&env, &addr, &key);
+            });
+            key.label.clone()
+        };
+
+        env.as_contract(&contract_id, || {
+            assert!(Secp256r1Storage::remove(&env, &addr, &label));
+        });
+
+        let expected = [AccountPasskeyRemovedEvent {
+            kind: Symbol::new(&env, "passkey_removed"),
+            account: addr.clone(),
+            label,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_remove_missing_passkey_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let label = symbol_short!("nope");
+            assert!(!Secp256r1Storage::remove(&env, &addr, &label));
+        });
+
+        assert!(env.events().all().events().is_empty());
     }
 }

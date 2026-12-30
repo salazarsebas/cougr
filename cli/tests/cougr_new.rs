@@ -12,7 +12,13 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const TEMPLATES: [&str; 4] = ["starter", "turn-based", "hidden-info", "session-auth"];
+const TEMPLATES: [&str; 5] = [
+    "starter",
+    "turn-based",
+    "hidden-info",
+    "session-auth",
+    "checkpoint",
+];
 
 fn cougr(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_cougr"))
@@ -151,7 +157,9 @@ fn published_package_contains_the_thruput_template_files() {
         "templates/thruput-starter/gitignore",
     ] {
         assert!(
-            listing.lines().any(|line| line.trim() == expected),
+            listing
+                .lines()
+                .any(|line| line.trim().replace('\\', "/") == expected),
             "package is missing {expected}:\n{listing}"
         );
     }

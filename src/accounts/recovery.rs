@@ -213,6 +213,12 @@ impl RecoveryProvider for RecoverableAccount {
             cancelled: false,
         };
         RecoveryStorage::store_request(env, &self.address, &request);
+        super::events::emit_recovery_initiated(
+            env,
+            &self.address,
+            &request.new_owner,
+            request.timelock_until,
+        );
         Ok(request)
     }
 
@@ -250,6 +256,7 @@ impl RecoveryProvider for RecoverableAccount {
 
         request.approvals.push_back(guardian.clone());
         RecoveryStorage::store_request(env, &self.address, &request);
+        super::events::emit_recovery_approved(env, &self.address, guardian);
         Ok(())
     }
 
@@ -262,6 +269,7 @@ impl RecoveryProvider for RecoverableAccount {
         }
 
         RecoveryStorage::remove_request(env, &self.address);
+        super::events::emit_recovery_cancelled(env, &self.address);
         Ok(())
     }
 
@@ -290,6 +298,7 @@ impl RecoveryProvider for RecoverableAccount {
         let new_owner = request.new_owner.clone();
         RecoveryStorage::remove_request(env, &self.address);
         RecoveryStorage::store_owner(env, &self.address, &new_owner);
+        super::events::emit_recovery_executed(env, &self.address, &new_owner);
         Ok(new_owner)
     }
 
@@ -332,7 +341,7 @@ fn count_current_guardian_approvals(approvals: &Vec<Address>, guardians: &Vec<Gu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::{contract, contractimpl, testutils::Address as _, Env};
+    use soroban_sdk::{contract, contractimpl, testutils::Address as _, Env, Symbol};
 
     #[contract]
     pub struct TestContract;
@@ -650,5 +659,211 @@ mod tests {
             assert_eq!(account.recovery_config(&env).timelock_period, 100);
             assert_eq!(account.recovery_config(&env).max_guardians, 5);
         });
+    }
+
+    // ── Lifecycle events (#586) ────────────────────────────────────────────
+
+    #[test]
+    fn test_initiate_recovery_emits_initiated_event() {
+        use crate::accounts::events::AccountRecoveryInitiatedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let new_owner = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            account.initiate_recovery(&env, new_owner.clone()).unwrap();
+        });
+
+        let expected = [AccountRecoveryInitiatedEvent {
+            kind: Symbol::new(&env, "recovery_initiated"),
+            account: addr.clone(),
+            new_owner,
+            timelock_until: 100,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_failed_initiate_recovery_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            assert!(matches!(
+                account.initiate_recovery(&env, addr.clone()),
+                Err(AccountError::InvalidScope)
+            ));
+        });
+
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_approve_recovery_emits_approved_event() {
+        use crate::accounts::events::AccountRecoveryApprovedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let guardian = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            account.add_guardian(&env, guardian.clone()).unwrap();
+            account
+                .initiate_recovery(&env, Address::generate(&env))
+                .unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::load(addr.clone());
+            account.approve_recovery(&env, &guardian).unwrap();
+        });
+
+        let expected = [AccountRecoveryApprovedEvent {
+            kind: Symbol::new(&env, "recovery_approved"),
+            account: addr.clone(),
+            guardian,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_idempotent_reapproval_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let guardian = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            account.add_guardian(&env, guardian.clone()).unwrap();
+            account
+                .initiate_recovery(&env, Address::generate(&env))
+                .unwrap();
+            account.approve_recovery(&env, &guardian).unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::load(addr.clone());
+            account.approve_recovery(&env, &guardian).unwrap();
+        });
+
+        assert!(env.events().all().events().is_empty());
+    }
+
+    #[test]
+    fn test_cancel_recovery_emits_cancelled_event() {
+        use crate::accounts::events::AccountRecoveryCancelledEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            account
+                .initiate_recovery(&env, Address::generate(&env))
+                .unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::load(addr.clone());
+            account.cancel_recovery(&env).unwrap();
+        });
+
+        let expected = [AccountRecoveryCancelledEvent {
+            kind: Symbol::new(&env, "recovery_cancelled"),
+            account: addr.clone(),
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_execute_recovery_emits_executed_event() {
+        use crate::accounts::events::AccountRecoveryExecutedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let guardian = Address::generate(&env);
+        let new_owner = Address::generate(&env);
+        let config = RecoveryConfig {
+            threshold: 1,
+            timelock_period: 0,
+            max_guardians: 3,
+        };
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::new(addr.clone(), config, &env).unwrap();
+            account.add_guardian(&env, guardian.clone()).unwrap();
+            account.initiate_recovery(&env, new_owner.clone()).unwrap();
+            account.approve_recovery(&env, &guardian).unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::load(addr.clone());
+            assert_eq!(account.execute_recovery(&env).unwrap(), new_owner);
+        });
+
+        let expected = [AccountRecoveryExecutedEvent {
+            kind: Symbol::new(&env, "recovery_executed"),
+            account: addr.clone(),
+            new_owner,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_failed_execute_recovery_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+        let guardian = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account =
+                RecoverableAccount::new(addr.clone(), default_config(), &env).unwrap();
+            account.add_guardian(&env, guardian.clone()).unwrap();
+            account
+                .initiate_recovery(&env, Address::generate(&env))
+                .unwrap();
+            account.approve_recovery(&env, &guardian).unwrap();
+        });
+
+        env.as_contract(&contract_id, || {
+            let mut account = RecoverableAccount::load(addr.clone());
+            // Threshold is 2 but only 1 approval exists.
+            assert_eq!(
+                account.execute_recovery(&env),
+                Err(AccountError::ThresholdNotMet)
+            );
+        });
+
+        assert!(env.events().all().events().is_empty());
     }
 }

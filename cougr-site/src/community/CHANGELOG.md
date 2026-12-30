@@ -87,7 +87,10 @@
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
-- Upgrade the workspace and path-dependent examples to Soroban SDK 29.0.1 and Rust 1.91.0.
+- Upgrade the workspace, the path-dependent examples, and `staked_tournament`
+  to Soroban SDK 30.1.0 and Rust 1.91.0. Contracts that depend on `cougr-core`
+  must use the same SDK major, and building them requires `stellar-cli` 30.0.0
+  or newer. `cougr doctor` now checks for that CLI version.
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
   `1..=max_guardians` before persisting account configuration.

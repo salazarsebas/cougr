@@ -22,8 +22,9 @@ concurrency:
 jobs:
   check-issue-link:
     name: Closing-issue reference
-    # The maintainer may open PRs with no linked issue, so the check skips them.
-    if: github.event.pull_request.user.login != 'salazarsebas'
+    # The maintainer may open PRs with no linked issue, and dependency bots never
+    # have one, so the check skips both.
+    if: github.event.pull_request.user.login != 'salazarsebas' && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     # -----------------------------------------------------------------------
     # Design decision: this is a VISIBILITY check, not a hard merge gate.
@@ -39,7 +40,7 @@ jobs:
     # -----------------------------------------------------------------------
     steps:
       - name: Checkout base branch (scripts only, no PR code executed)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.base_ref }}
           sparse-checkout: scripts/

@@ -80,6 +80,7 @@ impl SessionKeyProvider for ContractAccount {
             next_nonce: 0,
         };
         SessionStorage::store(env, &self.address, &key);
+        super::events::emit_session_created(env, &self.address, &key.key_id, key.scope.expires_at);
         Ok(key)
     }
 
@@ -107,6 +108,7 @@ impl SessionKeyProvider for ContractAccount {
         if !SessionStorage::remove(env, &self.address, key_id) {
             return Err(AccountError::InvalidScope);
         }
+        super::events::emit_session_revoked(env, &self.address, key_id);
         Ok(())
     }
 
@@ -135,7 +137,9 @@ fn session_key_id(env: &Env, existing_sessions: u32, scope: &SessionScope) -> By
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::{contract, contractimpl, symbol_short, testutils::Address as _, vec, Env};
+    use soroban_sdk::{
+        contract, contractimpl, symbol_short, testutils::Address as _, vec, Env, Symbol,
+    };
 
     #[contract]
     pub struct TestContract;
@@ -327,5 +331,100 @@ mod tests {
             let stored = SessionStorage::load(&env, account.address(), &b.key_id).unwrap();
             assert_eq!(stored, b);
         });
+    }
+
+    // ── Lifecycle events (#586) ────────────────────────────────────────────
+
+    #[test]
+    fn test_create_session_emits_created_event() {
+        use crate::accounts::events::AccountSessionCreatedEvent;
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let (key_id, expires_at) = env.as_contract(&contract_id, || {
+            let mut account = ContractAccount::new(addr.clone());
+            let scope = SessionScope {
+                allowed_actions: vec![&env, symbol_short!("move")],
+                max_operations: 100,
+                expires_at: 99999,
+            };
+            let key = account
+                .create_session(&env, Address::generate(&env), scope)
+                .unwrap();
+            (key.key_id.clone(), key.scope.expires_at)
+        });
+
+        let expected = [AccountSessionCreatedEvent {
+            kind: Symbol::new(&env, "session_created"),
+            account: addr.clone(),
+            key_id,
+            expires_at,
+        }
+        .to_xdr(&env, &contract_id)];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_revoke_session_emits_created_then_revoked_events() {
+        use crate::accounts::events::{AccountSessionCreatedEvent, AccountSessionRevokedEvent};
+        use soroban_sdk::{testutils::Events as _, Event as _};
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        let (key_id, expires_at) = env.as_contract(&contract_id, || {
+            let mut account = ContractAccount::new(addr.clone());
+            let scope = SessionScope {
+                allowed_actions: vec![&env, symbol_short!("move")],
+                max_operations: 100,
+                expires_at: 99999,
+            };
+            let key = account
+                .create_session(&env, Address::generate(&env), scope)
+                .unwrap();
+            account.revoke_session(&env, &key.key_id).unwrap();
+            (key.key_id.clone(), key.scope.expires_at)
+        });
+
+        let expected = [
+            AccountSessionCreatedEvent {
+                kind: Symbol::new(&env, "session_created"),
+                account: addr.clone(),
+                key_id: key_id.clone(),
+                expires_at,
+            }
+            .to_xdr(&env, &contract_id),
+            AccountSessionRevokedEvent {
+                kind: Symbol::new(&env, "session_revoked"),
+                account: addr.clone(),
+                key_id,
+            }
+            .to_xdr(&env, &contract_id),
+        ];
+        assert_eq!(env.events().all(), expected);
+    }
+
+    #[test]
+    fn test_failed_revoke_session_emits_nothing() {
+        use soroban_sdk::testutils::Events as _;
+
+        let env = Env::default();
+        let contract_id = env.register(TestContract, ());
+        let addr = Address::generate(&env);
+
+        env.as_contract(&contract_id, || {
+            let mut account = ContractAccount::new(addr.clone());
+            let fake_id = BytesN::from_array(&env, &[99u8; 32]);
+            assert_eq!(
+                account.revoke_session(&env, &fake_id),
+                Err(AccountError::InvalidScope)
+            );
+        });
+
+        assert!(env.events().all().events().is_empty());
     }
 }

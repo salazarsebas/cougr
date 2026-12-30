@@ -59,8 +59,9 @@ cargo test
 
 `cougr new` generates a contract crate following the canonical
 `lib.rs` / `components.rs` / `systems.rs` layout with a passing `GameHarness`
-test suite. Four templates are available - `starter`, `turn-based`,
-`hidden-info`, and `session-auth` - each derived from a canonical example. See
+test suite. Templates are available - `starter`, `turn-based`,
+`hidden-info`, `session-auth`, and `checkpoint` - each derived from a canonical
+example. See
 [`cli/README.md`](cli/README.md).
 
 ## Quick start - your first on-chain game in 30 lines
@@ -328,11 +329,11 @@ stellar contract build
 | Rust | 1.91+ (MSRV enforced in CI) |
 | Edition | 2021 |
 | License | MIT |
-| Workspace SDK | `soroban-sdk` 29.0.1 |
+| Workspace SDK | `soroban-sdk` 30.1.0 |
 | Target | `wasm32v1-none` (Soroban WASM) |
 
 The installation examples above use the published `cougr-core` 1.1.0 release
-and therefore remain on SDK 25.1.0. The workspace is moving to SDK 29 ahead of
+and therefore remain on SDK 25.1.0. The workspace is moving to SDK 30 ahead of
 the next core release.
 
 ## Documentation

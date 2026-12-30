@@ -70,7 +70,7 @@ To fail early with a contract error instead, save with `SimpleWorld::try_save_to
 
 Derive the limit from the network's current settings instead of copying a number from this page:
 
-1. Read `contract_data_entry_size_bytes` (config setting `CONFIG_SETTING_CONTRACT_DATA_ENTRY_SIZE_BYTES`) with `stellar network settings --network mainnet`, or from the network limits page in Stellar Lab. Soroban SDK 29 enforces a mainnet snapshot of 65536 bytes in tests.
+1. Read `contract_data_entry_size_bytes` (config setting `CONFIG_SETTING_CONTRACT_DATA_ENTRY_SIZE_BYTES`) with `stellar network settings --network mainnet`, or from the network limits page in Stellar Lab. Soroban SDK 30 enforces a mainnet snapshot of 65536 bytes in tests.
 2. Subtract the instance entry's own overhead. With the world as the only instance key, stored under `"world"`, the entry is 124 bytes larger than `encoded_size()`.
 3. Subtract the encoded size of every other instance key the contract keeps, such as rich components and standards-layer state.
 4. Leave headroom for growth inside a single invocation and for keys added later.
